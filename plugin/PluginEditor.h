@@ -25,6 +25,7 @@ class PluginEditor final : public plugkit::ui::EditorShell
 {
 public:
     explicit PluginEditor (PluginProcessor& processor);
+    ~PluginEditor() override;
 
     // The body's area: what the plugin's own controls fill.
     juce::Component& body() { return bodyComponent; }
@@ -34,6 +35,7 @@ protected:
     void layOutBody (juce::Rectangle<int> area) override;
 
 private:
+    PluginProcessor& owner;
     juce::Component bodyComponent;
     Footer footerComponent;
 };

@@ -1,6 +1,4 @@
-// What the host hears of the Engine's tail and latency: the tail for the settings the host parameters hold, the latency
-// at prepareToPlay(), and the latency again after a block plays with a setting changed, once the message thread reports
-// it (as LatencyReporter's timer does).
+// Gain and bypass keep the prepared latency even after the reporter timer ticks.
 
 #include "Parameters.h"
 #include "TemporaryProcessor.h"
@@ -39,7 +37,7 @@ TEST_CASE ("The host is told the Engine's tail for the settings the host paramet
     CHECK (processor.getTailLengthSeconds() == noise1::Engine::tailSecondsFor (processor.heldSettings()));
 }
 
-TEST_CASE ("The host is told the Engine's latency at prepareToPlay, and again after a setting changes it")
+TEST_CASE ("The host retains the prepared latency across gain and bypass changes")
 {
     const juce::ScopedJuceInitialiser_GUI juce;
     for (const double sampleRate : { 44100.0, 48000.0, 96000.0 })
