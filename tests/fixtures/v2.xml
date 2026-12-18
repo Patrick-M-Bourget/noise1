@@ -1,0 +1,4 @@
+<noise1 version="2">
+  <PARAM id="output_gain" value="2"/>
+  <ABCompare active="B"><Side><PARAM id="output_gain" value="-3"/></Side></ABCompare>
+</noise1>

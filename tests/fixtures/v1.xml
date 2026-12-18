@@ -1,0 +1,4 @@
+<noise1 version="1">
+  <PARAM id="output_gain" value="-7.5"/>
+  <PARAM id="global_bypass" value="1"/>
+</noise1>

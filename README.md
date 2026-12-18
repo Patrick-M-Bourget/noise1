@@ -32,7 +32,7 @@ Use Tab and Return to operate buttons, and arrow keys to adjust values. The stan
 
 The render thread consumes generation-tagged requests at block boundaries. It sends readings through LatestValue and samples and peaks through TapRing. A processor timer submits completed measurements on the message thread even if the editor closes. Saving also drains a completed measurement. The editor reads copied bins and runs its analyzer on EditorTick. The provisional trace uses a display FFT of the post-hum mono mix. The saved trace uses the learner's full three-second linked channel powers.
 
-Session version 3 saves the requested quality and a single bounded V1 profile. A/B profile separation, user-preset profiles, final parameter mappings and factory programs belong to [N7](https://github.com/Patrick-M-Bourget/plugkit/issues/530). Processor tests compare reported latency to measured sample positions and verify parallel compensation in a JUCE graph. Real DAW compensation and listening on real recordings still need independent validation.
+[Session version 4](docs/presets.md) keeps each A/B side’s requested quality and learned profile independent. User presets save the measurement. Default, Guitar Hum, Dialogue Hiss and Gentle Expansion keep your own measurement and stop Learn and Listen Removed. See the [24 host parameters](docs/parameters.csv) for automation ranges and mappings. Processor tests compare reported latency to measured sample positions and verify parallel compensation in a JUCE graph. Real DAW compensation and listening on real recordings still need independent validation.
 
 | Identifier | Value |
 | --- | --- |
@@ -74,4 +74,4 @@ The first build fetches JUCE and plugkit into `.deps/`. From then on the git hoo
 ## Before the first release
 
 - Check the plugin and manufacturer codes, the bundle ID and the Preset extension: hosts and saved sessions keep them, so they are permanent once released.
-- Complete the parameter, session and preset contract and run the real-material and host validation plan.
+- Run the real-material and host validation plan.

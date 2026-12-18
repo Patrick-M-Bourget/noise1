@@ -88,7 +88,11 @@ TEST_CASE ("Profile workflow survives editor closure, cancellation, failed repla
     REQUIRE (replacement.profile);
     auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), int (state.getSize()));
     REQUIRE (xml);
-    xml->setAttribute ("noiseProfile", "70000.bad");
+    auto* compare = xml->getChildByName ("ABCompare");
+    REQUIRE (compare);
+    auto* profile = compare->getChildByName ("PresetData");
+    REQUIRE (profile);
+    profile->setAttribute ("noiseProfile", "70000.bad");
     harness::restoreState (p, *xml);
     CHECK (p.display().status == ProfileStatus::invalid);
     CHECK_FALSE (p.display().profile);
@@ -119,6 +123,10 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     CHECK (live.getDescription().contains ("Monitor"));
     key (host, host.showing<juce::Button> ("Monitor"));
     REQUIRE (p.qualityPending());
+    p.session().editHistory().undo();
+    CHECK (p.requestedQuality() == Quality::live);
+    p.session().editHistory().redo();
+    CHECK (p.requestedQuality() == Quality::monitor);
     p.setRateAndBufferSizeDetails (48000, 512);
     p.prepareToPlay (48000, 512);
     host.settle (180);
@@ -165,6 +173,10 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     REQUIRE (host.showing<NoiseView>().hasOverlay());
     key (host, host.showing<staple::PillButton> ("Clear"));
     CHECK_FALSE (host.showing<NoiseView>().hasOverlay());
+    p.session().editHistory().undo();
+    REQUIRE (p.display().profile);
+    p.session().editHistory().redo();
+    CHECK_FALSE (p.display().profile);
     key (host, host.showing<staple::PillButton> ("Listen Removed"));
     CHECK (p.listeningRemoved());
     host.showing<PeakMeter> ("Removed dBFS");

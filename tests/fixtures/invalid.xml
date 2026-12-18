@@ -1,0 +1,9 @@
+<noise1 version="3" quality="999" noiseProfile="9999999999.malformed">
+  <PARAM id="mix" value="oops"/>
+  <PARAM id="expand_attack" value="nan"/>
+  <PARAM id="output_gain" value="99"/>
+  <PARAM id="hum_frequency" value="-100"/>
+  <PARAM id="hum_mode" value="garbage"/>
+  <PARAM id="denoise_amount" value="22oops"/>
+  <ABCompare active="invalid"><Side><PARAM id="mix" value="oops"/></Side></ABCompare>
+</noise1>

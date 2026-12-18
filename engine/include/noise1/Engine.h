@@ -59,6 +59,8 @@ public:
     bool restoreProfile (std::uint64_t generation, plugkit::dynamics::NoiseProfileCodec::View bytes);
     bool clearProfile (std::uint64_t generation);
     Bytes saveProfile() const;
+    // Copy only when a control-side reader has missed a new generation.
+    std::optional<Bytes> changedProfile (std::uint64_t& lastGeneration) const;
     // A coherent display snapshot. Session data and activation belong to the
     // same generation even when host restore runs on a worker.
     using Profile = plugkit::dynamics::NoiseProfile;
