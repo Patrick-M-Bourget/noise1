@@ -1,10 +1,20 @@
 # noise1
 
-noise1 is a mono/stereo noise suppression plugin in development. The Engine composes hum reduction, noise profile learning, spectral denoising and downward expansion. The default Live path preserves the input with zero latency. The Plugin Shell still exposes Output Gain and Global Bypass. The new processing controls are available through the C++ Engine.
+noise1 is a mono/stereo noise suppression plugin in development. The Engine composes hum reduction, noise profile learning, spectral denoising and downward expansion. The default Live path preserves the input with zero latency. The editor compares incoming audio with a learned noise profile and lets you audition what the processing removes.
 
 ## Product and integration
 
 The [noise1 plan](https://github.com/Patrick-M-Bourget/plugkit/issues/523) tracks integration. The [engineering specification](https://github.com/Patrick-M-Bourget/plugkit/blob/noise1-plan/docs/noise1.md) defines the signal flow and the approved editor. The [validation plan](https://github.com/Patrick-M-Bourget/plugkit/blob/noise1-plan/docs/noise1-validation.md) separates Engine checks from host integration and acoustic evaluation.
+
+### Using the editor
+
+1. Select Live for Hum and Expand with zero delay. Choose Monitor or Studio to enable Learn and Denoise. The footer shows prepared latency. A pending selection takes effect when the host next prepares the processor.
+2. Set Hum first. With Frequency focused, press 5 for 50 Hz or 6 for 60 Hz. Static uses fixed notches, Gated switches individual notches and Adaptive tracks a drifting fundamental. The amber markers follow the running bank. Only Adaptive supplies confidence. Hum bank edits such as Frequency, Depth, Harmonics and Q wait for the next prepare. Power and mode changes can crossfade during playback.
+3. Play three seconds of noise alone and press Learn. The teal Capture trace previews the post-hum signal. Cancel or a failed recording retains the previous measurement. A successful capture replaces it. Clear removes the saved profile. Changes to channel count, sample rate or window can make a profile incompatible. If Hum changes, relearn.
+4. Enable Denoise and choose Wiener or Subtraction. Amount blends the stage result. Expand reduces low-level passages. Advanced reveals Q and detector settings as well as Attack, Hold, Release and Hysteresis.
+5. Use Mix for the whole chain. Listen Removed ignores Mix and includes phase changes. Output adjusts the final level. IN and OUT show channel peaks in dBFS. During audition the second meter shows Removed. Bypass, editor close and session load clear audition.
+
+Use Tab and Return to operate buttons, and arrow keys to adjust values. The standard help strip follows focus. The editor supports 75%, 100%, 125%, 150% and 200% UI scale.
 
 ### Engine contract
 
@@ -20,7 +30,9 @@ The [noise1 plan](https://github.com/Patrick-M-Bourget/plugkit/issues/523) track
 - Host sample-position jumps, including loops, reset processing history. A stationary stopped position permits live monitoring. Without sample positions the host can signal a discontinuity through processor reset.
 - At end of input, call `Engine::flush()` in blocks totalling `flushSamples()` and retain the output. Padding cannot complete a short Learn. A completed candidate remains available. The count includes latency once, one extra window for spectral spread and a conservative 24 notch time constants for active hum filtering. The host tail excludes latency. Live with Hum off has zero tail.
 
-The quality and audition APIs are available in C++. Host parameters, editor controls and session slot wiring remain separate. Processor tests compare reported latency to measured sample positions and verify parallel compensation in a JUCE graph. Real DAW compensation and listening on real recordings still need independent validation.
+The render thread consumes generation-tagged requests at block boundaries. It sends readings through LatestValue and samples and peaks through TapRing. A processor timer submits completed measurements on the message thread even if the editor closes. Saving also drains a completed measurement. The editor reads copied bins and runs its analyzer on EditorTick. The provisional trace uses a display FFT of the post-hum mono mix. The saved trace uses the learner's full three-second linked channel powers.
+
+Session version 3 saves the requested quality and a single bounded V1 profile. A/B profile separation, user-preset profiles, final parameter mappings and factory programs belong to [N7](https://github.com/Patrick-M-Bourget/plugkit/issues/530). Processor tests compare reported latency to measured sample positions and verify parallel compensation in a JUCE graph. Real DAW compensation and listening on real recordings still need independent validation.
 
 | Identifier | Value |
 | --- | --- |
@@ -38,7 +50,7 @@ An audio effect plugin (VST3, AU, AAX, CLAP and Standalone) built on [plugkit](h
 ## Layout
 
 - `engine/`: the DSP Engine, plain C++ with no JUCE (the `engine_has_no_juce` test checks it). Settings and Engine compose the prepared Plugkit stages on a continuous 16-sample grid.
-- `plugin/`: the Plugin Shell. The host parameters (`Parameters.*`), the processor with its Session (Presets, A/B Compare, undo and redo), and the editor on plugkit's Editor Shell, with Global Bypass at the far right of the header, an empty body and a footer with the Output readout and UI Scale menu. A setting the plugin shows in its footer goes after Global Bypass as a `FooterSelector`; once the body has an advanced row, `FooterAdvanced` opens it, as the first item on the footer's right, before the readouts.
+- `plugin/` contains the Plugin Shell. Parameters maps the host controls, PluginProcessor owns the Session and capture workflow, PluginEditor combines EditorShell and PluginFooter, and Body lays out NoiseView, meters and the three-section ControlSlab.
 - `presets/factory/`: the Factory Presets, bundled into the plugin.
 - `tests/`: the Engine tests, the Plugin Shell tests on plugkit's editor harness, and the host check that plugkit's `validate` stage runs on the built VST3 and AU.
 
@@ -62,4 +74,4 @@ The first build fetches JUCE and plugkit into `.deps/`. From then on the git hoo
 ## Before the first release
 
 - Check the plugin and manufacturer codes, the bundle ID and the Preset extension: hosts and saved sessions keep them, so they are permanent once released.
-- Add the plugin's own parameters to `plugin/Parameters.*` and its controls to the editor's body.
+- Complete the parameter, session and preset contract and run the real-material and host validation plan.

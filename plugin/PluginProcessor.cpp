@@ -30,6 +30,13 @@ void migrate (juce::ValueTree& state)
         state.appendChild (plugkit::ui::ABCompare::initialState(), nullptr);
         state.setProperty (versionProperty, 2, nullptr);
     }
+    // Session restores missing module parameters at their transparent defaults.
+    if (version < 3)
+    {
+        state.removeProperty ("noiseProfile", nullptr);
+        state.removeProperty ("quality", nullptr);
+        state.setProperty (versionProperty, 3, nullptr);
+    }
 }
 
 // The Factory Presets the plugin bundles (presets/factory), each named by its file's name without the extension.
@@ -57,6 +64,7 @@ plugkit::ui::Session::Config sessionConfig (juce::File userSettingsFile, juce::F
     config.factoryPresets = factoryPresets (config.presetFileExtension);
     config.stateVersion = PluginProcessor::stateVersion;
     config.migrate = migrate;
+    config.mixParameterId = "mix";
     config.window = PluginProcessor::window;
     config.userSettingsFile = std::move (userSettingsFile);
     config.presetFolder = std::move (presetFolder);
@@ -78,8 +86,18 @@ PluginProcessor::PluginProcessor (juce::File userSettingsFile, juce::File preset
 
 void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock)
 {
+    command = ++sequence * 2;
+    if (sampleRate >= 44100 && sampleRate <= 192000)
+    {
+        inputTap.prepare (sampleRate);
+        peaks.prepare (sampleRate);
+    }
+    readings.publish ({});
+    rate = sampleRate;
+    channels = getMainBusNumOutputChannels();
     publishedSettings = reader.read();
     publishedSettings.quality = requestedQuality();
+    preparedBank = publishedSettings.hum;
     engine.setSettings (publishedSettings);
     engine.prepare (sampleRate, maximumExpectedSamplesPerBlock, getMainBusNumOutputChannels());
     prepared = engine.latencySamples() ? publishedSettings.quality : Quality::live;
@@ -138,13 +156,103 @@ void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
     {
         publishedSettings = settings;
         engine.setSettings (settings);
+        auto sounding = settings;
+        sounding.hum = preparedBank;
+        sounding.hum.mode = settings.hum.mode;
+        tail = Engine::tailSecondsFor (sounding, rate.load());
     }
     if (discontinuity (buffer.getNumSamples()))
         engine.reset();
     engine.setListenRemoved (listeningRemoved());
 
+    const auto request = command.load();
+    if (handled != request)
+    {
+        handled = request;
+        learning = 0;
+        engine.cancelLearn();
+        if ((request & 1) && engine.beginLearn (engine.position(), request / 2))
+            learning = request / 2;
+    }
     auto main = getBusBuffer (buffer, false, 0);
-    engine.process (main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples());
+    const int count = main.getNumChannels(), samples = main.getNumSamples();
+    inputTap.push ({ main.getArrayOfReadPointers(), count, samples });
+    auto db = [&] (int c) {
+        return c < count ? double (juce::Decibels::gainToDecibels (main.getMagnitude (c, 0, samples), -100.f)) : -100.0;
+    };
+    Peaks levels { db (0), db (1), -100, -100 };
+    engine.process (main.getArrayOfWritePointers(), count, samples);
+    levels.outLeft = db (0);
+    levels.outRight = db (1);
+    peaks.push (levels);
+
+    const auto capture = engine.learnReadout();
+    if (capture.state == Learner::State::pending && command.load() == handled)
+        engine.acceptLearn (learning);
+    if (engine.learnReadout().state != Learner::State::capturing)
+        finished = request;
+    readings.publish ({ engine.learnReadout(), engine.soundingHum(), engine.humConfidence(),
+                        engine.reconfigurationPending(), settings.globalBypass, bool ((request & 1) && ! learning), request });
+}
+
+bool PluginProcessor::learn()
+{
+    if (preparedQuality() == Quality::live || heldSettings().globalBypass)
+        return false;
+    captureTap().skip();
+    command = ++sequence * 2 + 1;
+    // Completion must survive closing the editor. This control-side worker
+    // only runs during a request and never touches a component.
+    startTimerHz (30);
+    return true;
+}
+
+void PluginProcessor::timerCallback()
+{
+    engine.submitLearned();
+    const auto request = command.load();
+    if (! (request & 1) || finished.load() == request)
+    {
+        engine.submitLearned();
+        stopTimer();
+    }
+}
+
+void PluginProcessor::cancel()
+{
+    command = ++sequence * 2;
+}
+
+void PluginProcessor::clear()
+{
+    const auto generation = ++sequence;
+    command = generation * 2;
+    engine.clearProfile (generation);
+}
+
+PluginProcessor::Display PluginProcessor::display()
+{
+    if (auto* next = readings.takeLatest())
+        latest = *next;
+    engine.submitLearned();
+    Display result;
+    static_cast<Reading&> (result) = latest;
+    const auto request = command.load();
+    if (latest.command != request)
+    {
+        result.capture = {};
+        result.rejected = false;
+        if (request & 1)
+        {
+            result.capture.state = Learner::State::capturing;
+            result.capture.requiredSamples = juce::roundToInt (3 * rate.load());
+            result.capture.generation = request / 2;
+        }
+    }
+    result.status = engine.profileStatus (&result.profile, &result.activated);
+    result.rate = rate.load();
+    result.channels = channels.load();
+    return result;
 }
 
 juce::AudioProcessorEditor* PluginProcessor::createEditor()
@@ -154,7 +262,15 @@ juce::AudioProcessorEditor* PluginProcessor::createEditor()
 
 void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (const auto xml = sessionState.saved().createXml())
+    engine.submitLearned();
+    auto state = sessionState.saved();
+    state.setProperty ("quality", int (requestedQuality()), nullptr);
+    const auto bytes = engine.saveProfile();
+    if (! bytes.empty())
+        state.setProperty ("noiseProfile", juce::MemoryBlock (bytes.data(), bytes.size()).toBase64Encoding(), nullptr);
+    else
+        state.removeProperty ("noiseProfile", nullptr);
+    if (const auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
@@ -164,7 +280,29 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
     const auto xml = getXmlFromBinary (data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
         return;
-    sessionState.restore (juce::ValueTree::fromXml (*xml));
+    auto state = juce::ValueTree::fromXml (*xml);
+    migrate (state);
+    const int quality = state.getProperty ("quality", 0);
+    requestQuality (quality >= 0 && quality <= 2 ? Quality (quality) : Quality::live);
+    state.removeProperty ("quality", nullptr);
+    const auto generation = ++sequence;
+    command = generation * 2;
+    const auto text = state.getProperty ("noiseProfile").toString();
+    state.removeProperty ("noiseProfile", nullptr);
+    if (text.isEmpty())
+        engine.clearProfile (generation);
+    else
+    {
+        juce::MemoryBlock bytes;
+        // Bound the decoded length before JUCE allocates its length-prefixed block.
+        const auto length = text.upToFirstOccurrenceOf (".", false, false).getLargeIntValue();
+        if (text.length() < 90000 && length > 0 && length <= 65536 && text.startsWith (juce::String (length) + ".")
+            && bytes.fromBase64Encoding (text) && bytes.toBase64Encoding() == text)
+            engine.restoreProfile (generation, { static_cast<const std::uint8_t*> (bytes.getData()), bytes.getSize() });
+        else
+            engine.restoreProfile (generation, {});
+    }
+    sessionState.restore (state);
     reset();
 }
 

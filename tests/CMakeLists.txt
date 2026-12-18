@@ -44,6 +44,7 @@ if(NOISE1_BUILD_PLUGIN)
         plugin/DefaultSignalTest.cpp
         plugin/EditorTest.cpp
         plugin/RoutingTest.cpp
+        plugin/WorkflowTest.cpp
         plugin/StateTest.cpp
         plugin/TailAndLatencyTest.cpp
     )

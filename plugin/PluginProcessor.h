@@ -7,6 +7,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <plugkit/LatestValue.h>
 #include <atomic>
 #include <optional>
 
@@ -17,7 +18,7 @@ namespace noise1
 // saves, restores and edits them through its Session: Presets, A/B Compare and undo and redo. It tells the host the
 // Engine's prepared latency at prepareToPlay. A test's
 // processor derives from it only to keep its per-user settings and User Presets in a folder of its own.
-class PluginProcessor : public juce::AudioProcessor
+class PluginProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     // As it ships: the per-user settings in UserSettings::defaultFile ("noise1"), and User Presets in
@@ -25,6 +26,36 @@ public:
     PluginProcessor();
     // With the per-user settings file and the User Preset folder given, so a test keeps both in a folder of its own.
     PluginProcessor (juce::File userSettingsFile, juce::File presetFolder);
+
+    ~PluginProcessor() override { stopTimer(); }
+
+    using Learner = plugkit::dynamics::NoiseProfileLearner;
+    struct Reading
+    {
+        Learner::Readout capture;
+        Hum hum;
+        double confidence = -1;
+        bool pending = false, bypassed = false, rejected = false;
+        std::uint64_t command = 0;
+    };
+    struct Display : Reading
+    {
+        ProfileStatus status = ProfileStatus::empty;
+        std::optional<plugkit::dynamics::NoiseProfile> profile;
+        bool activated = false;
+        int channels = 0;
+        double rate = 0;
+    };
+    // Message thread. Does not give the editor a pointer into the render state.
+    Display display();
+    bool learn();
+    void cancel();
+    void clear();
+    plugkit::MeanTap inputTap;
+    plugkit::MeanTap& captureTap() { return engine.captureTap; }
+    struct Peaks { double inLeft, inRight, outLeft, outRight; };
+    double preparedRate() const { return rate.load(); }
+    plugkit::TapRing<Peaks, 16> peaks;
 
     void prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock) override;
     void releaseResources() override { setListenRemoved (false); }
@@ -65,7 +96,8 @@ public:
     // The version of the saved state's format, and of a Preset's. Restoring a session or loading a Preset brings an
     // older one up to it one version at a time. Bump it, and add a step to the migration, whenever the format changes.
     // Version 1 is the parameters' state with its version; version 2 adds A/B Compare.
-    static constexpr int stateVersion = 2;
+    // Version 3 adds the module controls and optional calibrated session profile.
+    static constexpr int stateVersion = 3;
     // The window's logical size (as at 100% UI Scale), and its limits: at the minimum the header's groups fit.
     static constexpr plugkit::ui::Session::Window window { { 1200, 760 }, { 960, 600 }, { 2560, 1600 } };
 
@@ -87,6 +119,14 @@ public:
     void reportLatency() { latency.report(); }
 
 private:
+    void timerCallback() override;
+    // The low bit selects Learn. Even commands cancel or invalidate work.
+    std::atomic<std::uint64_t> sequence { 0 }, command { 0 }, finished { 0 };
+    std::uint64_t handled = 0, learning = 0;
+    std::atomic<int> channels { 0 };
+    std::atomic<double> rate { 0 };
+    plugkit::LatestValue<Reading> readings;
+    Reading latest;
     void play (juce::AudioBuffer<float>& buffer, bool hostBypassed);
     bool discontinuity (int samples);
 
@@ -104,6 +144,7 @@ private:
     Engine engine;
     // The Settings last handed to the Engine, on the audio thread only.
     Settings publishedSettings;
+    Hum preparedBank;
     // Only prepareToPlay publishes the actual latency.
     plugkit::ui::LatencyReporter latency { *this };
 

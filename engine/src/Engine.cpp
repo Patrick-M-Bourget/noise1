@@ -214,7 +214,7 @@ struct Engine::Stream
         }
     }
 
-    void process (plugkit::AudioBlock piece)
+    void process (plugkit::AudioBlock piece, plugkit::MeanTap& tap)
     {
         // Reject malformed capture input before sanitizing it for the filters.
         // A bad sample outside the final partial capture must have no effect.
@@ -248,6 +248,8 @@ struct Engine::Stream
         }
         if (latency)
         {
+            if (capture.state == NoiseProfileLearner::State::capturing)
+                tap.push ({ piece.channels, channels, std::min (piece.numSamples, capture.requiredSamples - capture.receivedSamples) });
             learner.consume ({ piece.channels, channels, piece.numSamples });
             denoiser.process (piece);
             // After a seek, P5's internal timeline is already running. Discard
@@ -288,6 +290,7 @@ void Engine::prepare (double rate, int, int channels)
     stream.reset();
     if (! NoiseProfileCodec::validFormat (rate, channels, 1024))
         return;
+    captureTap.prepare (rate);
     stream = std::make_unique<Stream> (rate, channels, current);
     stream->sessionBarrier = sessionGeneration;
     if (stream->exchange && ! session.empty())
@@ -388,6 +391,19 @@ int Engine::latencySamplesFor (const Settings& s, double)
 int Engine::latencySamples() const { return stream ? stream->latency : 0; }
 Id Engine::position() const { return stream ? stream->clock : 0; }
 
+Hum Engine::soundingHum() const
+{
+    Hum h;
+    if (stream && stream->target == stream->mode)
+    {
+        h = stream->preparedHum;
+        h.mode = stream->mode;
+        if (h.mode == HumMode::adaptive)
+            h.frequencyHz = stream->banks.adaptive.bankReadout().trackedFundamentalHz;
+    }
+    return h;
+}
+
 double Engine::humConfidence() const
 {
     return stream && stream->mode == HumMode::adaptive && stream->target == stream->mode
@@ -437,7 +453,8 @@ bool Engine::submitLearned()
     if (! capture || capture->generation <= sessionGeneration
         || ! stream->exchange->replace (capture->generation, *capture->saved))
         return false;
-    session = NoiseProfileCodec::encode (*capture->saved);
+    decoded = capture->saved;
+    session = NoiseProfileCodec::encode (*decoded);
     sessionGeneration = capture->generation;
     invalidSession = false;
     return true;
@@ -451,7 +468,8 @@ bool Engine::restoreProfile (Id generation, NoiseProfileCodec::View bytes)
     sessionGeneration = generation;
     if (stream)
         stream->sessionBarrier = generation;
-    invalidSession = ! NoiseProfileCodec::decode (bytes);
+    decoded = NoiseProfileCodec::decode (bytes);
+    invalidSession = ! decoded;
     session = invalidSession ? Bytes {} : Bytes (bytes.begin(), bytes.end());
     if (stream && stream->exchange)
         stream->exchange->restore (generation, bytes);
@@ -470,6 +488,7 @@ bool Engine::clearProfile (Id generation)
         stream->sessionBarrier = generation;
     invalidSession = false;
     session.clear();
+    decoded.reset();
     return true;
 }
 
@@ -479,12 +498,16 @@ Engine::Bytes Engine::saveProfile() const
     return session;
 }
 
-ProfileStatus Engine::profileStatus() const
+ProfileStatus Engine::profileStatus (std::optional<Profile>* saved, bool* activated) const
 {
     std::lock_guard lock (sessionLock);
+    if (saved)
+        *saved = decoded;
+    if (activated)
+        *activated = stream && stream->exchange && stream->exchange->snapshot().generation == sessionGeneration && decoded.has_value();
     if (invalidSession)
         return ProfileStatus::invalid;
-    auto p = NoiseProfileCodec::decode (session);
+    const auto& p = decoded;
     if (! p) return ProfileStatus::empty;
     if (! stream || ! stream->latency) return ProfileStatus::live;
     if (stream->rate != p->sampleRate) return ProfileStatus::wrongRate;
@@ -523,7 +546,7 @@ void Engine::process (float* const* channels, int count, int samples)
         if (s.start && *s.start - s.clock < static_cast<Id> (n))
             n = static_cast<int> (*s.start - s.clock);
         float* piece[] { channels[0] + offset, count == 2 ? channels[1] + offset : nullptr };
-        s.process ({ piece, count, n });
+        s.process ({ piece, count, n }, captureTap);
         offset += n;
     }
 }
