@@ -7,12 +7,15 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <atomic>
+#include <optional>
+
 namespace noise1
 {
 
 // The Plugin Shell: the JUCE processor around the Engine. It turns the host parameters into Settings once a block, and
 // saves, restores and edits them through its Session: Presets, A/B Compare and undo and redo. It tells the host the
-// Engine's tail and latency for the settings it plays, and tells it again when a setting changes the latency. Not final: a test's
+// Engine's prepared latency at prepareToPlay. A test's
 // processor derives from it only to keep its per-user settings and User Presets in a folder of its own.
 class PluginProcessor : public juce::AudioProcessor
 {
@@ -24,7 +27,17 @@ public:
     PluginProcessor (juce::File userSettingsFile, juce::File presetFolder);
 
     void prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override { setListenRemoved (false); }
+    void reset() override { resetRequested = true; }
+
+    // Quality is a non-automatable request. The next prepare is the only point
+    // at which the delay and the host's compensation may change.
+    void requestQuality (Quality q) { requested = q; }
+    Quality requestedQuality() const { return requested.load(); }
+    Quality preparedQuality() const { return prepared.load(); }
+    bool qualityPending() const { return requestedQuality() != preparedQuality(); }
+    void setListenRemoved (bool listen) { audition = listen && ! reader.read().globalBypass; }
+    bool listeningRemoved() const { return audition.load(); }
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
     using AudioProcessor::processBlock;
@@ -40,9 +53,8 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    // The Engine's tail for the settings the host parameters hold. Hosts read it when they choose, often as playback
-    // starts.
-    double getTailLengthSeconds() const override { return Engine::tailSecondsFor (heldSettings()); }
+    // Conservative ring-out after the aligned last sample.
+    double getTailLengthSeconds() const override { return tail.load(); }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -65,13 +77,26 @@ public:
     // The host parameters, which the editor's controls attach to.
     juce::AudioProcessorValueTreeState& parameterState() { return parameters; }
     // The Settings the host parameters hold, as the Plugin Shell hands them to the Engine. Any thread.
-    Settings heldSettings() const { return reader.read(); }
-    // Brings the latency the host has up to the Engine's for the settings last played. Message thread: a timer does it
-    // every plugkit::ui::LatencyReporter::intervalMs, and a test calls it as the timer would.
+    Settings heldSettings() const
+    {
+        auto settings = reader.read();
+        settings.quality = preparedQuality();
+        return settings;
+    }
+    // Tests can tick the reporter to check that no callback queued a change.
     void reportLatency() { latency.report(); }
 
 private:
     void play (juce::AudioBuffer<float>& buffer, bool hostBypassed);
+    bool discontinuity (int samples);
+
+    static_assert (std::atomic<Quality>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
+    std::atomic<Quality> requested { Quality::live }, prepared { Quality::live };
+    std::atomic<bool> audition { false }, resetRequested { false };
+    std::atomic<double> tail { 0 };
+    std::optional<std::int64_t> lastStart;
+    int lastLength = 0;
+    bool wasPlaying = false;
 
     juce::AudioProcessorValueTreeState parameters;
     parameters::SettingsReader reader { parameters };
@@ -79,8 +104,7 @@ private:
     Engine engine;
     // The Settings last handed to the Engine, on the audio thread only.
     Settings publishedSettings;
-    bool publishedSincePrepare = false;
-    // The Engine's latency, posted from the audio thread and given to the host on the message thread.
+    // Only prepareToPlay publishes the actual latency.
     plugkit::ui::LatencyReporter latency { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)

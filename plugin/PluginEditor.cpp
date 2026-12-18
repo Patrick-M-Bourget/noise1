@@ -25,7 +25,7 @@ plugkit::ui::PluginFooter::Config footerConfig (PluginProcessor& p)
 Footer::Footer (PluginProcessor& p) : PluginFooter (p, p.parameterState(), p.session(), footerConfig (p)) {}
 
 PluginEditor::PluginEditor (PluginProcessor& p)
-    : EditorShell (p, p.session(), { "noise1", parameters::globalBypassId }), footerComponent (p)
+    : EditorShell (p, p.session(), { "noise1", parameters::globalBypassId }), owner (p), footerComponent (p)
 {
     bodyComponent.setName ("Body");
     content().addAndMakeVisible (bodyComponent);
@@ -33,6 +33,8 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     footerComponent.uiScaleMenu().onPicked = [this] (int) { applyUiScale(); };
     open (footerComponent);
 }
+
+PluginEditor::~PluginEditor() { owner.setListenRemoved (false); }
 
 void PluginEditor::layOutBody (juce::Rectangle<int> area)
 {

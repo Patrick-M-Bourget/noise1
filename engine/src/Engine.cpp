@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <bit>
+#include <numbers>
 #include <algorithm>
 #include <cmath>
 
@@ -80,9 +81,16 @@ struct Engine::Stream
     std::atomic<Id> sessionBarrier { 0 }, humId { 0 };
     Hum preparedHum;
     HumMode mode, target;
-    DeHumStage fixed;
-    GatedDeHumStage gated;
-    AdaptiveDeHumStage adaptive;
+    // A prepared, silent copy of each bank. Restoring into identically sized
+    // vectors avoids rebuilding detectors and resizing adaptive history on a seek.
+    struct Banks
+    {
+        DeHumStage fixed;
+        GatedDeHumStage gated;
+        AdaptiveDeHumStage adaptive;
+    };
+    Banks banks, silent;
+    bool removed = false;
     NoiseProfileLearner learner;
     // The control side needs a persistable measurement even if playback stops
     // before P5 acknowledges a hop. Transfer one immutable value at acceptance.
@@ -99,12 +107,13 @@ struct Engine::Stream
     {
         const auto& h = preparedHum;
         humId = fingerprint (h);
-        fixed.prepare (rate, count);
-        gated.prepare (rate, count);
-        adaptive.prepare (rate, count);
-        fixed.setSettings ({ true, h.frequencyHz, h.harmonics, h.depthDb, h.q }, true);
-        gated.setSettings ({ true, h.frequencyHz, h.harmonics, h.depthDb, h.q, h.gateFloorDb, h.hysteresisDb }, true);
-        adaptive.setSettings ({ true, h.frequencyHz, 30, 120, h.harmonics, h.depthDb, h.q, h.hysteresisDb }, true);
+        banks.fixed.prepare (rate, count);
+        banks.gated.prepare (rate, count);
+        banks.adaptive.prepare (rate, count);
+        banks.fixed.setSettings ({ true, h.frequencyHz, h.harmonics, h.depthDb, h.q }, true);
+        banks.gated.setSettings ({ true, h.frequencyHz, h.harmonics, h.depthDb, h.q, h.gateFloorDb, h.hysteresisDb }, true);
+        banks.adaptive.setSettings ({ true, h.frequencyHz, 30, 120, h.harmonics, h.depthDb, h.q, h.hysteresisDb }, true);
+        silent = banks;
         if (latency)
         {
             exchange.emplace (rate, count, latency);
@@ -129,6 +138,54 @@ struct Engine::Stream
                                                                  : SpectralDenoiseMode::subtraction });
     }
 
+    void reset (const Settings& s)
+    {
+        dryDelay.clear();
+        banks = silent;
+        mode = target = s.hum.mode;
+        transition.reset (0);
+        gain.reset (plugkit::decibelsToGain (s.outputGainDb));
+        bypass.reset (s.globalBypass ? 1.0 : 0.0);
+        mix.reset (std::clamp (s.mix, 0.0, 1.0));
+
+        // The pinned Gate has no reset entry point. A zero-length level hold
+        // expires prior peaks on the first silent sample. A missing external key
+        // opens the gate and clears its hold. The short pole reaches settledDb
+        // within one run even at 192 kHz. Restore the real settings immediately.
+        Piece zeros {};
+        plugkit::AudioBlock run { zeros.channels, channels, plugkit::runSamples };
+        GateSettings clear;
+        clear.levelHoldMs = clear.rangeDb = 0;
+        clear.attackMs = clear.releaseMs = 0.001;
+        gate.setSettings (clear, DetectionSource::Internal, {}, true);
+        gate.startRun();
+        gate.process (run, nullptr);
+        gate.setSettings (clear, DetectionSource::External, {}, true);
+        gate.startRun();
+        gate.process (run, nullptr);
+        gate.setSettings (gateSettings (s.expand), DetectionSource::Internal, {}, true);
+
+        // Drain P5 through the last frame that touched pre-seek samples and
+        // its overlap. End on a hop boundary. No FFT rebuild or profile reload.
+        if (latency && clock)
+        {
+            const int phase = static_cast<int> (clock % static_cast<Id> (latency / 2));
+            int remaining = 2 * latency - phase;
+            while (remaining > 0)
+            {
+                const int n = std::min (remaining, latency);
+                for (int c = 0; c < channels; ++c)
+                    std::fill_n (drain[c], n, 0.0f);
+                denoiser.process ({ drain, channels, n });
+                remaining -= n;
+            }
+        }
+        clock = 0;
+    }
+
+    float scratch[2][NoiseProfile::maxWindow] {};
+    float* drain[2] { scratch[0], scratch[1] };
+
     void startRun (HumMode requested)
     {
         // Complete the current crossfade before starting another, even under rapid automation.
@@ -140,9 +197,9 @@ struct Engine::Stream
             transition.reset (0);
             transition.setTarget (1);
         }
-        if (mode == HumMode::fixed || target == HumMode::fixed) fixed.startRun();
-        if (mode == HumMode::gated || target == HumMode::gated) gated.startRun();
-        if (mode == HumMode::adaptive || target == HumMode::adaptive) adaptive.startRun();
+        if (mode == HumMode::fixed || target == HumMode::fixed) banks.fixed.startRun();
+        if (mode == HumMode::gated || target == HumMode::gated) banks.gated.startRun();
+        if (mode == HumMode::adaptive || target == HumMode::adaptive) banks.adaptive.startRun();
         gate.startRun();
     }
 
@@ -151,9 +208,9 @@ struct Engine::Stream
         switch (selected)
         {
             case HumMode::off: break;
-            case HumMode::fixed: fixed.process (piece); break;
-            case HumMode::gated: gated.process (piece); break;
-            case HumMode::adaptive: adaptive.process (piece); break;
+            case HumMode::fixed: banks.fixed.process (piece); break;
+            case HumMode::gated: banks.gated.process (piece); break;
+            case HumMode::adaptive: banks.adaptive.process (piece); break;
         }
     }
 
@@ -193,6 +250,14 @@ struct Engine::Stream
         {
             learner.consume ({ piece.channels, channels, piece.numSamples });
             denoiser.process (piece);
+            // After a seek, P5's internal timeline is already running. Discard
+            // any pre-echo of the first new frame before it can key the Gate.
+            if (clock < static_cast<Id> (latency))
+            {
+                const int leading = std::min (piece.numSamples, latency - static_cast<int> (clock));
+                for (int c = 0; c < channels; ++c)
+                    std::fill_n (piece.channels[c], leading, 0.0f);
+            }
         }
         if (! gate.isOff())
             gate.process (piece, nullptr);
@@ -202,7 +267,9 @@ struct Engine::Stream
             for (int c = 0; c < channels; ++c)
             {
                 auto& wet = piece.channels[c][i];
-                wet = static_cast<float> (trim * ((1 - m) * aligned.channels[c][i] + m * wet));
+                const double drySample = aligned.channels[c][i];
+                const double monitor = removed ? drySample - wet : (1 - m) * drySample + m * wet;
+                wet = static_cast<float> (trim * monitor);
             }
         }
         plugkit::crossfade (bypass, piece, { aligned.channels, channels, piece.numSamples });
@@ -233,6 +300,8 @@ void Engine::setSettings (const Settings& s)
         return;
     if (stream)
     {
+        if (s.globalBypass)
+            stream->removed = false;
         if (s.globalBypass || s.hum != current.hum || s.quality != current.quality)
             cancelLearn();
         if (s.expand != current.expand)
@@ -253,7 +322,64 @@ bool Engine::reconfigurationPending() const
     return stream && (current.hum != stream->preparedHum || latencySamplesFor (current, stream->rate) != stream->latency);
 }
 
-double Engine::tailSecondsFor (const Settings&) { return 0.0; }
+void Engine::setListenRemoved (bool listen)
+{
+    if (stream)
+        stream->removed = listen && ! current.globalBypass;
+}
+
+bool Engine::listeningRemoved() const { return stream && stream->removed; }
+
+void Engine::reset()
+{
+    cancelLearn();
+    if (stream)
+        stream->reset (current);
+}
+
+double Engine::tailSecondsFor (const Settings& s, double rate)
+{
+    // A modified frame can spread a last sample across one more window.
+    // Matched notch poles decay with time constant Q / (pi * f). Budget
+    // 24 time constants at the lowest possible fundamental of this bank.
+    const double overlap = latencySamplesFor (s, rate) / (rate > 0 ? rate : 44100.0);
+    if (s.hum.mode == HumMode::off || s.hum.depthDb <= 0)
+        return overlap;
+    const double hz = s.hum.mode == HumMode::adaptive ? 30.0 : std::max (40.0, s.hum.frequencyHz);
+    return overlap + 24.0 * s.hum.q / (std::numbers::pi * hz);
+}
+
+int Engine::flushSamples() const
+{
+    if (! stream)
+        return 0;
+    auto active = current;
+    active.hum = stream->preparedHum;
+    active.quality = stream->latency == 0 ? Quality::live : stream->latency == 1024 ? Quality::monitor : Quality::studio;
+    // A bank fading out can still emit samples even after Hum is set to Off.
+    double tail = tailSecondsFor (active, stream->rate);
+    for (auto mode : { stream->mode, stream->target })
+    {
+        active.hum.mode = mode;
+        tail = std::max (tail, tailSecondsFor (active, stream->rate));
+    }
+    return stream->latency + static_cast<int> (std::ceil (tail * stream->rate));
+}
+
+void Engine::flush (float* const* channels, int count, int samples)
+{
+    if (samples <= 0)
+        return;
+    if (stream)
+    {
+        stream->start.reset();
+        stream->learner.finish();
+    }
+    for (int c = 0; c < count; ++c)
+        std::fill_n (channels[c], samples, 0.0f);
+    process (channels, count, samples);
+}
+
 int Engine::latencySamplesFor (const Settings& s, double)
 {
     return s.quality == Quality::live ? 0 : s.quality == Quality::monitor ? 1024 : 4096;
@@ -265,7 +391,7 @@ Id Engine::position() const { return stream ? stream->clock : 0; }
 double Engine::humConfidence() const
 {
     return stream && stream->mode == HumMode::adaptive && stream->target == stream->mode
-        ? stream->adaptive.bankReadout().confidence : -1.0;
+        ? stream->banks.adaptive.bankReadout().confidence : -1.0;
 }
 
 bool Engine::beginLearn (Id at, Id generation)

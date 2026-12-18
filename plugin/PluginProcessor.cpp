@@ -4,6 +4,9 @@
 #include "PluginEditor.h"
 
 #include "plugkit/NoSubnormals.h"
+#include "plugkit/ui/HostTransport.h"
+
+#include <limits>
 
 #include <utility>
 
@@ -75,9 +78,15 @@ PluginProcessor::PluginProcessor (juce::File userSettingsFile, juce::File preset
 
 void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock)
 {
+    publishedSettings = reader.read();
+    publishedSettings.quality = requestedQuality();
+    engine.setSettings (publishedSettings);
     engine.prepare (sampleRate, maximumExpectedSamplesPerBlock, getMainBusNumOutputChannels());
-    publishedSincePrepare = false;
-    latency.reportNow (Engine::latencySamplesFor (reader.read(), sampleRate));
+    prepared = engine.latencySamples() ? publishedSettings.quality : Quality::live;
+    tail = Engine::tailSecondsFor (heldSettings(), sampleRate);
+    lastStart.reset();
+    resetRequested = false;
+    latency.reportNow (engine.latencySamples());
 }
 
 bool PluginProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -97,21 +106,42 @@ void PluginProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, ju
     play (buffer, true);
 }
 
+bool PluginProcessor::discontinuity (int samples)
+{
+    const auto transport = plugkit::ui::hostTransport (getPlayHead());
+    bool jump = resetRequested.exchange (false);
+    if (lastStart && transport.timeInSamples)
+    {
+        // Stopped hosts may repeatedly supply the same position while processing
+        // live input. A stationary stopped clock is not a seek.
+        const bool stationary = ! wasPlaying && ! transport.isPlaying() && *lastStart == *transport.timeInSamples;
+        if (! stationary && (*lastStart > std::numeric_limits<std::int64_t>::max() - lastLength
+                             || *lastStart + lastLength != *transport.timeInSamples))
+            jump = true;
+    }
+    lastStart = transport.timeInSamples;
+    lastLength = samples;
+    wasPlaying = transport.isPlaying();
+    return jump;
+}
+
 void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
 {
     const plugkit::NoSubnormals noSubnormals;
-    // Host Automation arrives on the audio thread, so the Settings are read here, once per block, and handed over
-    // only when they differ from the last. The host's bypass rides along, as Global Bypass.
-    auto settings = reader.read();
+    if (buffer.getNumSamples() == 0)
+        return;
+    auto settings = heldSettings();
     settings.globalBypass = settings.globalBypass || hostBypassed;
-    if (! publishedSincePrepare || settings != publishedSettings)
+    if (settings.globalBypass)
+        audition = false;
+    if (settings != publishedSettings)
     {
         publishedSettings = settings;
-        publishedSincePrepare = true;
         engine.setSettings (settings);
-        // A setting that changes the latency reaches the host from the message thread, a timer tick later.
-        latency.post (Engine::latencySamplesFor (settings, getSampleRate()));
     }
+    if (discontinuity (buffer.getNumSamples()))
+        engine.reset();
+    engine.setListenRemoved (listeningRemoved());
 
     auto main = getBusBuffer (buffer, false, 0);
     engine.process (main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples());
@@ -130,10 +160,12 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
 
 void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
+    setListenRemoved (false);
     const auto xml = getXmlFromBinary (data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
         return;
     sessionState.restore (juce::ValueTree::fromXml (*xml));
+    reset();
 }
 
 } // namespace noise1

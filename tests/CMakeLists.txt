@@ -14,6 +14,7 @@ add_executable(noise1_engine_tests
     engine/NonFiniteInputTest.cpp
     engine/OutputGainTest.cpp
     engine/RealtimeSafetyTest.cpp
+    engine/RoutingTest.cpp
     engine/TailAndLatencyTest.cpp
 )
 # plugkit::test_support's AllocationGuard replaces operator new and delete in this executable.
@@ -42,6 +43,7 @@ if(NOISE1_BUILD_PLUGIN)
     add_executable(noise1_plugin_tests
         plugin/DefaultSignalTest.cpp
         plugin/EditorTest.cpp
+        plugin/RoutingTest.cpp
         plugin/StateTest.cpp
         plugin/TailAndLatencyTest.cpp
     )
@@ -53,7 +55,7 @@ if(NOISE1_BUILD_PLUGIN)
     target_compile_definitions(noise1_plugin_tests PRIVATE $<TARGET_PROPERTY:noise1,COMPILE_DEFINITIONS>)
     # The Factory folder, so a test can check every file in it is bundled.
     target_compile_definitions(noise1_plugin_tests PRIVATE NOISE1_FACTORY_PRESETS="${PROJECT_SOURCE_DIR}/presets/factory")
-    target_link_libraries(noise1_plugin_tests PRIVATE noise1 noise1::engine plugkit::editor_harness Catch2::Catch2WithMain)
+    target_link_libraries(noise1_plugin_tests PRIVATE noise1 noise1::engine plugkit::test_support plugkit::editor_harness Catch2::Catch2WithMain)
     # The editor harness reads NOISE1_SCREENS, where check.sh screens writes the snapshots (plugkit's README.md,
     # "Linking plugkit-ui").
     target_compile_definitions(noise1_plugin_tests PRIVATE PLUGKIT_HARNESS_VAR_PREFIX="NOISE1_")

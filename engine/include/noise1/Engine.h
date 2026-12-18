@@ -18,18 +18,25 @@ public:
     Engine();
     ~Engine();
 
-    // Stopped only, including a transport discontinuity. Rebuild history, keep the
+    // Stopped only. Rebuild history, keep the
     // saved profile and apply deferred detector and quality changes.
     void prepare (double sampleRate, int maximumBlockSize, int numChannels);
-    static double tailSecondsFor (const Settings&);
+    // Tail after the aligned last sample. flushSamples includes latency as well.
+    static double tailSecondsFor (const Settings&, double sampleRate = 44100.0);
+    int flushSamples() const;
     static int latencySamplesFor (const Settings&, double sampleRate);
     int latencySamples() const;
     bool reconfigurationPending() const;
 
-    // Render thread. Commands use stream positions starting at zero after prepare.
+    // Render thread. Commands use stream positions starting at zero after prepare or reset.
     // Split a callback at a settings or cancellation event. Learn can be scheduled
     // inside a later block. All generations share one increasing sequence.
     void setSettings (const Settings&);
+    void reset();
+    void setListenRemoved (bool listen);
+    bool listeningRemoved() const;
+    // Overwrite a block with the response to silence. Feed flushSamples() in total.
+    void flush (float* const* channels, int numChannels, int numSamples);
     const Settings& settings() const { return current; }
     void process (float* const* channels, int numChannels, int numSamples);
     std::uint64_t position() const;
