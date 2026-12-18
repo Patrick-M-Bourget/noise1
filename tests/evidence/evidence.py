@@ -149,12 +149,14 @@ def score(rate, s, b, y, target, residual):
     check(reconstruction <= 1e-5, "attribution")
     active = slice(rate//2, 3*rate//2)
     pause = slice(rate//4, rate//2 - rate//10)
+    late = slice(round(1.8*rate), None)
     tails = np.r_[int(.88*rate):rate, int(1.38*rate):int(1.5*rate)]
     attacks = []
     for start in (rate//2, rate):
         k = slice(start, start + round(.012*rate))
         attacks.append(db(abs(s[:, k]).max(), abs(target[:, k]).max()))
     return dict(reconstruction=reconstruction, pause=db(rms(b[:, pause]), rms(y[:, pause])),
+                returnPause=db(rms(b[:, late]), rms(y[:, late])),
                 overlap=db(rms(b[:, active]), rms(residual[:, active])),
                 loss=db(rms(s[:, active]), rms(target[:, active])),
                 tail=db(rms(s[:, tails]), rms(target[:, tails])),
@@ -190,7 +192,7 @@ def run(c, export=False):
     doc = dict(schema=1, authorization="generated", split="synthetic", session="seed-"+str(c["seed"]),
                channels=["left", "right"], offsets=[0, 0], calibration=gain, rate=c["rate"],
                capture=[0, capture.shape[1]], samples=s.shape[1], W=info["latency"], H=info["latency"]//2,
-               case=c, settings="v1 unity full-wet Q12 depth30 x4 hysteresis3 gate-60 sensitivity0 floor12 factor1 gentle",
+               case=c, settings="v2 linked onset and decay protection, unity full-wet Q12 depth30 x4 hysteresis3 gate-60 sensitivity0 floor12 factor1 gentle",
                metrics=metrics, machine=machine(), hashes={k: digest(v) for k, v in files.items()}, **info)
     return files, doc
 

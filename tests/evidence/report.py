@@ -30,7 +30,10 @@ def summaries(path):
         m = dict(zip(keys, values))
         cases = list(items)
         check(tuple(int(r["seed"]) for r in cases) == SEEDS, "seeds")
-        for field in ("pause", "overlap", "loss", "tail", "error", "attack"):
+        fields_to_report = ["pause", "overlap", "loss", "tail", "error", "attack"]
+        if "returnPause" in cases[0]:
+            fields_to_report.append("returnPause")
+        for field in fields_to_report:
             fields = ("attack1", "attack2") if field == "attack" else (field,)
             numbers = [float(r[k]) for r in cases for k in fields]
             check(all(map(math.isfinite, numbers)), "empty or nonfinite score")

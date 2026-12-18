@@ -10,3 +10,4 @@
 - Check with plugkit's harness from this folder: `<plugkit>/scripts/check.sh build`, then `test`, `validate`, `docs` and `design`.
 - Keep this file current: a PR that changes what it describes (layout, parameters, views, plugkit pieces used, build steps) updates it in the same PR.
 - Keep the offline measurement executable and generated gain taps in tests/evidence separate from shipping targets. Run the synthetic evidence tests on both CI platforms. Never commit private recordings or learned profiles.
+- Preserve the linked onset and release detector in the spectral Engine path. Its reference is the latency-aligned post-Hum signal. Replay both weights in the offline probe and check noise during overlap and the returning pause.

@@ -28,7 +28,7 @@ template <class T> struct Tape
     }
 };
 inline Tape<float> spectral;
-inline Tape<double> reduction;
+inline Tape<double> reduction, preservation;
 inline Tape<plugkit::BiquadCoefficients> sections;
 inline float bin (float x) { return spectral.apply (x); }
 inline double gate (double x) { return reduction.apply (x); }
@@ -41,6 +41,7 @@ inline void start (Pass next)
 {
     spectral.rewind();
     reduction.rewind();
+    preservation.rewind();
     sections.rewind();
     pass = next;
 }

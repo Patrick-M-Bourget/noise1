@@ -4,6 +4,8 @@ noise1 is a mono/stereo noise suppression plugin in development. The Engine comp
 
 See the [N8 measurements and release blockers](docs/validation.md) and [reproduction instructions](docs/evidence/README.md).
 
+In Monitor and Studio, noise1 compares short and long power estimates on the aligned post-Hum signal. It eases spectral reduction on sudden attacks. When Denoise and Expand are both reducing a sound, it also restores part of a fading note’s low and mid frequencies. This can leave more background during the note. The detector links channels, uses the existing delay and resets on a seek. Live is unchanged.
+
 ## Product and integration
 
 The [noise1 plan](https://github.com/Patrick-M-Bourget/plugkit/issues/523) tracks integration. The [engineering specification](https://github.com/Patrick-M-Bourget/plugkit/blob/noise1-plan/docs/noise1.md) defines the signal flow and the approved editor. The [validation plan](https://github.com/Patrick-M-Bourget/plugkit/blob/noise1-plan/docs/noise1-validation.md) separates Engine checks from host integration and acoustic evaluation.

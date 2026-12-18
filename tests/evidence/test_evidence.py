@@ -90,3 +90,18 @@ class Evidence(unittest.TestCase):
                 self.assertLessEqual(doc["metrics"]["reconstruction"], 1e-5)
                 self.assertLessEqual(doc["metrics"]["nullPeak"], 1e-6)
                 self.assertEqual(files["dry.wav"], files["bypass.wav"])
+
+    def test_studio_attacks_and_combined_tails(self):
+        for rate, colour, alg in [(48000, 'pink', 0), (44100, 'pink', 1)]:
+            rows = [e.row(e.case(rate, seed, colour, 10, 'denoise', 2, alg)) for seed in e.SEEDS]
+            attacks = [abs(r[k]) for r in rows for k in ('attack1', 'attack2')]
+            with self.subTest(rate=rate):
+                self.assertLessEqual(np.percentile(attacks, 95), 2)
+                self.assertGreaterEqual(np.median([r['pause'] for r in rows]), 3)
+        for condition in ('soft', 'same'):
+            rows = [e.row(e.case(192000, seed, 'pink', 20, 'chain', condition=condition)) for seed in e.SEEDS]
+            with self.subTest(condition=condition):
+                self.assertLessEqual(np.median([abs(r['tail']) for r in rows]), 2)
+                self.assertGreater(np.median([r['overlap'] for r in rows]), 0)
+                for region in ('pause', 'returnPause'):
+                    self.assertGreaterEqual(np.median([r[region] for r in rows]), 3)

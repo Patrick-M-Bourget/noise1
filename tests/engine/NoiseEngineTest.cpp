@@ -501,3 +501,36 @@ TEST_CASE ("Noise engine concurrent restore and save preserve complete session b
     CHECK (std::all_of (data.begin(), data.end(), [] (float x) { return std::isfinite (x); }));
 }
 }
+
+TEST_CASE ("Noise engine leaves expansion alone when spectral correction is absent")
+{
+    auto input = tone (48000, 6000);
+    for (size_t i = 0; i < input.size(); ++i)
+        if (i < 6000 || i >= 9000)
+            input[i] *= .002f;
+
+    for (auto quality : { Quality::monitor, Quality::studio })
+    {
+        const int window = quality == Quality::monitor ? 1024 : 4096;
+        const auto profile = learn (window);
+        auto render = [&] (bool enabled, double amount, bool load) {
+            Settings s;
+            s.quality = quality;
+            s.expand.enabled = true;
+            s.expand.thresholdDb = -30;
+            s.denoise.enabled = enabled;
+            s.denoise.amount = amount;
+            Engine engine;
+            engine.setSettings (s);
+            if (load) REQUIRE (engine.restoreProfile (1, profile));
+            engine.prepare (48000, 128, 1);
+            auto audio = input;
+            play (engine, audio, 17);
+            return audio;
+        };
+        const auto reference = render (false, 1, false);
+        CHECK (bool (reference == render (true, 1, false)));
+        CHECK (bool (reference == render (true, 0, true)));
+        CHECK (bool (reference != render (true, 1, true)));
+    }
+}
