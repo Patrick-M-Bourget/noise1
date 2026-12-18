@@ -1,0 +1,334 @@
+#include "Body.h"
+
+#include "plugkit/ui/ValueText.h"
+#include "plugkit/ui/staple/Fonts.h"
+#include "plugkit/ui/staple/Help.h"
+
+namespace noise1
+{
+using namespace plugkit::ui;
+using namespace staple::tokens::colour;
+using namespace juce;
+using Learner = PluginProcessor::Learner;
+
+Controls::Controls (PluginProcessor& p)
+    : frequency (*p.parameterState().getParameter ("hum_frequency")), mode (*p.parameterState().getParameter ("hum_mode")),
+      algorithm (*p.parameterState().getParameter ("denoise_algorithm"))
+{
+    addAndMakeVisible (slab);
+    const char* ids[] { "hum_enabled", "denoise_enabled", "expand_enabled" };
+    for (size_t i = 0; i < power.size(); ++i)
+    {
+        auto& parameter = *p.parameterState().getParameter (ids[i]);
+        auto name = parameter.getName (40);
+        auto& button = power[i];
+        button = std::make_unique<staple::IconButton> (name, staple::Icon::power);
+        button->setTitle (name);
+        button->setWantsKeyboardFocus (true);
+        button->setClickingTogglesState (true);
+        button->setLitColour (text1);
+        staple::setHelp (*button, "Turn " + name + " on or off.");
+        addAndMakeVisible (*button);
+        switches[i] = std::make_unique<ButtonParameterAttachment> (parameter, *button);
+    }
+    for (auto* selector : { &mode, &algorithm })
+    {
+        selector->setRefined (true);
+        addAndMakeVisible (*selector);
+    }
+    staple::setHelp (mode, "Static uses fixed notches. Gated checks each harmonic. Adaptive tracks drifting hum.");
+    staple::setHelp (algorithm, "Choose Wiener filtering or spectral subtraction for a learned profile.");
+    addAndMakeVisible (advanced);
+    advanced.onToggle = [this] (bool) { if (relayout) relayout(); };
+
+    auto add = [&] (const char* id, const char* help, staple::LabelledKnob::Reading format) {
+        auto& param = *p.parameterState().getParameter (id);
+        const auto index = knobs.size();
+        const float size = index >= 9 ? 46.f : index % 3 == 1 ? 72.f : 54.f;
+        auto& knob = *knobs.emplace_back (std::make_unique<staple::LabelledKnob> (param, param.getName (40), size, format, help));
+        knob.setLook (staple::Knob::Look::refined);
+        knob.knob().setNumericFace (format);
+        addAndMakeVisible (knob);
+    };
+    auto db = [] (double x) { return valueText::signedDb (x, { 0, true, false, false }); };
+    auto tenths = [] (double x) { return valueText::signedDb (x, { 1, true, false, false }); };
+    auto ms = [] (double x) { return valueText::time (x); };
+    add ("hum_frequency", "Press 5 for 50 Hz or 6 for 60 Hz. Applies at the next prepare.", [] (double x) { return valueText::frequency (x); });
+    add ("hum_depth", "Maximum attenuation per notch. Applies at the next prepare.", db);
+    add ("hum_harmonics", "Number of notches including the fundamental. Applies at the next prepare.",
+         [] (double x) { return valueText::number (x).upToFirstOccurrenceOf (".", false, false); });
+    add ("denoise_sensitivity", "Raise or lower the measured noise level.", [] (double x) { return valueText::signedDb (x); });
+    add ("denoise_amount", "Blend the filtered signal with the denoiser input.", [] (double x) { return valueText::percent (x); });
+    add ("denoise_floor", "Residual depth below the measured profile.", db);
+    add ("expand_ratio", "Expansion below threshold.", valueText::ratio);
+    add ("expand_threshold", "Level where downward expansion starts.", db);
+    add ("expand_range", "Maximum attenuation from expansion.", db);
+    add ("hum_q", "Higher Q narrows each notch. Applies at the next prepare.", valueText::number);
+    add ("hum_gate_floor", "Shared detection threshold in Gated mode.", db);
+    add ("hum_hysteresis", "Detection margin for Gated and Adaptive modes.", tenths);
+    add ("expand_attack", "Time to open on a louder signal.", ms);
+    add ("expand_hold", "Time to remain open before release.", ms);
+    add ("expand_release", "Time to return to expansion.", ms);
+    add ("expand_hysteresis", "Difference between opening and closing thresholds.", tenths);
+}
+
+bool Controls::keyPressed (const KeyPress& key)
+{
+    const int code = key.getKeyCode();
+    if ((code != '5' && code != '6') || key.getModifiers().isAnyModifierKeyDown()
+        || ! knobs.front()->knob().hasKeyboardFocus (false))
+        return false;
+    frequency.beginChangeGesture();
+    frequency.setValueNotifyingHost (frequency.convertTo0to1 (code == '5' ? 50.f : 60.f));
+    frequency.endChangeGesture();
+    return true;
+}
+
+void Controls::update (bool pending)
+{
+    if (waiting != pending)
+    {
+        waiting = pending;
+        repaint();
+    }
+    knobs[10]->setEnabled (mode.chosen() == 1);
+    knobs[11]->setEnabled (mode.chosen() != 0);
+}
+
+void Controls::resized()
+{
+    const bool tight = getHeight() == 280;
+    slab.setBounds (getLocalBounds());
+    slab.setDividers ({ { 360, 35, 1, getHeight() - 63 }, { 720, 35, 1, tight ? 143 : 155 } });
+    for (int i = 0; i < 3; ++i)
+        power[size_t (i)]->setBounds (12 + i * 360, 32, 30, 30);
+    mode.setBounds (344 - mode.idealWidth(), 34, mode.idealWidth(), 26);
+    algorithm.setBounds (704 - algorithm.idealWidth(), 34, algorithm.idealWidth(), 26);
+    advanced.setBounds (934, 32, 130, 30);
+    for (int i = 0; i < int (knobs.size()); ++i)
+    {
+        auto& k = *knobs[size_t (i)];
+        const bool extra = i >= 9;
+        k.setVisible (! extra || advanced.isOpen());
+        const int centre = ! extra ? 70 + 360 * (i / 3) + 110 * (i % 3)
+                                   : i < 12 ? 65 + 115 * (i - 9) : 460 + 168 * (i - 12);
+        const int face = extra ? (tight ? 211 : 248) : (tight ? 119 : 133);
+        const int label = extra ? (tight ? 250 : 290) : (tight ? 163 : 185);
+        k.alignInColumn ({ centre - 55, 0, 110, getHeight() }, face, label);
+    }
+}
+
+void Controls::paintOverChildren (Graphics& g)
+{
+    g.setColour (text1);
+    g.setFont (staple::font (staple::tokens::size::fs5, staple::Weight::bold));
+    for (int i = 0; i < 3; ++i)
+        g.drawText (power[size_t (i)]->getTitle(), 46 + i * 360, 32, 96, 30, Justification::centredLeft);
+    if (waiting)
+    {
+        g.setFont (staple::labelFont());
+        g.setColour (curveMain);
+        g.drawText ("Hum settings pending until prepare", 10, 61, 340, 18, Justification::centred);
+    }
+}
+
+Body::Body (PluginProcessor& p)
+    : EditorTick::Client (static_cast<Component&> (*this)), owner (p), history (*this, *this), controls (p)
+{
+    owner.inputTap.skip();
+    addAndMakeVisible (view);
+    addAndMakeVisible (controls);
+    controls.relayout = [this] { resized(); };
+    for (auto* button : { &learn, &clear, &listen })
+    {
+        addAndMakeVisible (*button);
+        button->setCompact (std::nullopt);
+    }
+    learn.onClick = [this] {
+        if (capturing()) owner.cancel();
+        else owner.learn();
+        tick (0);
+    };
+    clear.onClick = [this] { owner.clear(); tick (0); };
+    listen.setCompact (staple::Icon::headphones);
+    listen.setClickingTogglesState (true);
+    listen.onClick = [this] { owner.setListenRemoved (listen.getToggleState()); tick (0); };
+    staple::setHelp (clear, "Remove the saved profile and cancel capture.");
+    staple::setHelp (listen, "Hear the aligned original minus the processed signal, including hum filter phase changes. Mix is ignored.");
+}
+
+void Body::makeMeters (int channels)
+{
+    PeakMeter::Config config;
+    config.highDb = 0;
+    config.barThickness = 5;
+    std::vector<double Peaks::*> in { &Peaks::inLeft }, out { &Peaks::outLeft };
+    if (channels == 2)
+    {
+        config.barNames = StringArray { "Left", "Right" };
+        in.push_back (&Peaks::inRight);
+        out.push_back (&Peaks::outRight);
+    }
+    input = std::make_unique<PeakMeter> (history, in, "Input dBFS", config);
+    output = std::make_unique<PeakMeter> (history, out, "Output dBFS", config);
+    addAndMakeVisible (*input);
+    addAndMakeVisible (*output);
+}
+
+bool Body::capturing() const { return state.capture.state == Learner::State::capturing; }
+
+double Body::progress() const
+{
+    return state.capture.requiredSamples ? double (state.capture.receivedSamples) / state.capture.requiredSamples : 0;
+}
+
+String Body::statusText() const
+{
+    if (capturing()) return "Learning noise";
+    if (state.bypassed || owner.heldSettings().globalBypass) return "Bypassed";
+    if (owner.preparedQuality() == Quality::live) return "Learn needs Monitor or Studio";
+    if (state.pending) return "Prepare to apply Hum";
+    if (state.rejected) return "Try Learn again";
+    switch (state.capture.error)
+    {
+        case Learner::Error::silent: return "Too quiet to learn";
+        case Learner::Error::clipped: return "Clipped input";
+        case Learner::Error::overRange: return "Noise level too high";
+        case Learner::Error::nonFinite: return "Invalid samples";
+        case Learner::Error::none: break;
+        case Learner::Error::invalidFormat: return "Invalid format";
+        case Learner::Error::missingInput: return "No input";
+        case Learner::Error::incomplete: return "Incomplete capture";
+    }
+    switch (state.status)
+    {
+        case ProfileStatus::ready:
+            if (! state.activated) return "Profile pending";
+            if (! owner.heldSettings().denoise.enabled) return "Ready. Denoise off";
+            return "Profile ready";
+        case ProfileStatus::staleHum: return "Hum changed. Relearn";
+        case ProfileStatus::wrongRate: return "Sample rate mismatch";
+        case ProfileStatus::wrongLayout: return "Channel mismatch";
+        case ProfileStatus::wrongWindow: return "Window mismatch";
+        case ProfileStatus::invalid: return "Invalid profile";
+        case ProfileStatus::empty:
+        case ProfileStatus::live: return "Learn 3 s of noise alone";
+    }
+    return {};
+}
+
+void Body::tick (double seconds)
+{
+    const auto oldGeneration = state.capture.generation;
+    const auto oldChannels = state.channels;
+    const auto oldRate = state.rate;
+    const bool wasCapturing = capturing();
+    state = owner.display();
+    const bool prepared = state.rate > 0 && std::abs (oldRate - state.rate) > 0.01;
+    if (prepared)
+        view.prepare (state.rate);
+    if (! input || oldChannels != state.channels)
+        makeMeters (state.channels);
+    if (state.profile)
+        view.setProfile (state.profile->bins(), state.profile->sampleRate);
+    else if (! capturing() && view.hasOverlay())
+        view.clearProfile();
+    if (capturing() && (prepared || ! wasCapturing || oldGeneration != state.capture.generation))
+        view.beginCapture();
+    else if (! capturing() && wasCapturing)
+        view.endCapture();
+    if (seconds > 0)
+        view.advance (owner.inputTap, seconds, capturing() ? &owner.captureTap() : nullptr);
+    const auto& h = state.hum;
+    view.setHum (h.frequencyHz, h.mode == HumMode::off || h.depthDb <= 0 ? 0 : h.harmonics, state.confidence);
+    const bool bypass = owner.heldSettings().globalBypass || state.bypassed;
+    const bool live = owner.preparedQuality() == Quality::live;
+    learn.setEnabled (capturing() || (! live && ! bypass && ! state.pending));
+    const String name = capturing() ? "Cancel" : "Learn";
+    learn.setTitle (name);
+    learn.setButtonText (name);
+    staple::setHelp (learn, capturing() ? "Cancel and retain the previous measurement."
+                                      : live ? "Choose Monitor or Studio and prepare before learning."
+                                             : "Capture three seconds of noise alone. Success replaces the previous profile.");
+    learn.setDescription (capturing() ? statusText() + " " + valueText::percent (progress() * 100) : statusText());
+    juce::String description = "Input in dBFS, 20 Hz to 20 kHz. " + statusText();
+    if (view.harmonics())
+        description += ". Hum " + valueText::frequency (view.fundamentalHz());
+    if (const auto certainty = view.confidence())
+        description += ". Confidence " + valueText::percent (*certainty * 100);
+    if (view.getDescription() != description)
+        view.setDescription (description);
+    clear.setEnabled (state.status != ProfileStatus::empty || state.capture.error != Learner::Error::none);
+    clear.setVisible (! capturing());
+    listen.setEnabled (! bypass);
+    listen.setToggleState (owner.listeningRemoved(), dontSendNotification);
+    output->setTitle (owner.listeningRemoved() ? "Removed dBFS" : "Output dBFS");
+    controls.update (state.pending);
+    if (wasCapturing != capturing() || oldChannels != state.channels)
+        resized();
+    repaint();
+}
+
+void Body::resized()
+{
+    const int w = getWidth(), h = getHeight();
+    if (w <= 0 || h <= 0 || ! input) return;
+    const float scale = std::min ({ 1.0f, float (w - 24) / 1080.f, float (h - 142) / float (controls.height (h)) });
+    controls.setSize (1080, controls.height (h));
+    controls.setTransform (AffineTransform::scale (scale).translated ((float (w) - 1080 * scale) / 2,
+                                                                    float (h - 3) - float (controls.height (h)) * scale));
+    const int bottom = h - juce::roundToInt (float (controls.height (h)) * scale) - (h < 500 ? 3 : 12);
+    view.setBounds (0, 44, w - 110, bottom - 44);
+    input->setBounds (w - 94, 47, 44, bottom - 84);
+    output->setBounds (w - 48, 47, 44, bottom - 84);
+    learn.setBounds (12, 5, learn.idealWidth(), 26);
+    clear.setBounds (76, 5, clear.idealWidth(), 26);
+    listen.setBounds (w - 112 - listen.idealWidth(), 5, listen.idealWidth(), 26);
+}
+
+void Body::paint (Graphics& g)
+{
+    const int w = getWidth();
+    const int legend = std::max (426, w / 2 - 54);
+    const bool ready = state.status == ProfileStatus::ready && statusText() == "Profile ready";
+    g.setFont (staple::font (staple::tokens::size::fs4, staple::Weight::semiBold));
+    g.setColour (ready ? anSc : text1);
+    if (capturing())
+    {
+        g.drawText ("Learning noise", 90, 5, 124, 26, Justification::centredLeft);
+        const int bar = std::max (65, std::min (154, legend - 325));
+        g.setColour (gridMajor);
+        g.fillRoundedRectangle (218, 16, float (bar), 4, staple::tokens::size::r1 / 2);
+        g.setColour (anSc);
+        g.fillRoundedRectangle (218, 16, float (bar * progress()), 4, staple::tokens::size::r1 / 2);
+        g.setFont (staple::labelFont());
+        g.setColour (text2);
+        g.drawText (valueText::q (3 * progress(), 1) + " / 3.0 s", 230 + bar, 5, 90, 26, Justification::centredLeft);
+    }
+    else
+    {
+        g.drawText (statusText(), 157, 5, legend - 164, 26, Justification::centredLeft);
+        if (ready)
+        {
+            g.setFont (staple::labelFont());
+            g.setColour (text3);
+            g.drawText ("3.0 s", 266, 5, 70, 26, Justification::centredLeft);
+        }
+    }
+    g.setFont (staple::labelFont());
+    g.setColour (text2);
+    g.fillRoundedRectangle (float (legend), 17, 21, 2, staple::tokens::size::r1 / 4);
+    g.drawText ("Input", legend + 29, 5, 50, 26, Justification::centredLeft);
+    if (view.hasOverlay())
+    {
+        g.setColour (anSc);
+        g.fillRoundedRectangle (float (legend + 82), 17, 21, 2, staple::tokens::size::r1 / 4);
+        g.drawText (capturing() ? "Capture" : "Profile", legend + 111, 5, 62, 26, Justification::centredLeft);
+    }
+    g.setFont (staple::capsLabelFont());
+    g.setColour (text2);
+    g.drawText ("dBFS", w - 94, 5, 88, 26, Justification::centred);
+    g.drawText ("IN", w - 94, input->getBottom() + 4, 44, 22, Justification::centred);
+    g.drawText (owner.listeningRemoved() ? "Removed" : "OUT", w - 56, input->getBottom() + 4, 56, 22, Justification::centred);
+}
+} // namespace noise1

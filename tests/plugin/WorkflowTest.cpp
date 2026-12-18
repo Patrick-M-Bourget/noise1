@@ -1,0 +1,340 @@
+#include "Body.h"
+#include "plugkit/ui/UiScale.h"
+#include "PluginEditor.h"
+#include "TemporaryProcessor.h"
+#include "plugkit/test/EditorHarness.h"
+#include "plugkit/test/AllocationGuard.h"
+#include <catch2/catch_test_macros.hpp>
+#include <random>
+#include <thread>
+#include <numbers>
+
+namespace
+{
+using namespace noise1;
+using Host = harness::OpenEditor<host::TemporaryProcessor>;
+
+struct Stream
+{
+    int position = 0;
+    std::mt19937 random { 20261217 };
+    void play (PluginProcessor& p, int count, float noise = 0.023f, bool music = false)
+    {
+        juce::MidiBuffer midi;
+        std::size_t allocations = 0;
+        for (int i = 0; i < count; i += 512)
+        {
+            const int n = std::min (count - i, 512);
+            juce::AudioBuffer<float> audio (2, n);
+            for (int j = 0; j < n; ++j)
+            {
+                double t = (position + i + j) * 2 * std::numbers::pi / 48000;
+                double sample = noise * (std::sin (60 * t) * 5 + std::sin (120 * t));
+                if (music)
+                    for (int h = 1; h <= 18; ++h)
+                        sample += 0.12 * std::sin (220 * h * t) / h;
+                for (int c = 0; c < 2; ++c)
+                    audio.setSample (c, j, float (sample + noise * (double (random()) / random.max() * 2 - 1)));
+            }
+            plugkit::test::AllocationGuard guard;
+            p.processBlock (audio, midi);
+            allocations += guard.allocations();
+        }
+        position += count;
+        CHECK (allocations == 0);
+    }
+};
+
+TEST_CASE ("Profile workflow survives editor closure, cancellation, failed replacement, restore and clear")
+{
+    Host host;
+    auto& p = host.processor;
+    Stream stream;
+    CHECK_FALSE (p.learn());
+    p.requestQuality (Quality::monitor);
+    p.prepareToPlay (48000, 512);
+    REQUIRE (p.learn());
+    stream.play (p, 86400);
+    CHECK (p.display().capture.receivedSamples == 86400);
+    host.editor.reset();
+    stream.play (p, 57600);
+    juce::MemoryBlock state;
+    p.getStateInformation (state);
+    CHECK (p.display().status == ProfileStatus::ready);
+    REQUIRE (p.learn());
+    stream.play (p, 512);
+    p.cancel();
+    stream.play (p, 512);
+    CHECK (p.display().status == ProfileStatus::ready);
+    REQUIRE (p.learn());
+    stream.play (p, 144000, 0);
+    CHECK (p.display().capture.error == plugkit::dynamics::NoiseProfileLearner::Error::silent);
+    CHECK (p.display().status == ProfileStatus::ready);
+    p.clear();
+    CHECK (p.display().status == ProfileStatus::empty);
+    p.requestQuality (Quality::studio);
+    p.prepareToPlay (48000, 512);
+    p.setStateInformation (state.getData(), int (state.getSize()));
+    CHECK (p.display().status == ProfileStatus::wrongWindow);
+    CHECK (p.qualityPending());
+    CHECK (p.requestedQuality() == Quality::monitor);
+    p.requestQuality (Quality::monitor);
+    p.prepareToPlay (48000, 512);
+    CHECK (p.display().status == ProfileStatus::ready);
+    host.editor.reset (p.createEditor());
+    REQUIRE (p.learn());
+    stream.play (p, 144000, 0.012f);
+    auto replacement = p.display();
+    REQUIRE (replacement.profile);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), int (state.getSize()));
+    REQUIRE (xml);
+    xml->setAttribute ("noiseProfile", "70000.bad");
+    harness::restoreState (p, *xml);
+    CHECK (p.display().status == ProfileStatus::invalid);
+    CHECK_FALSE (p.display().profile);
+    p.clear();
+    CHECK (p.display().status == ProfileStatus::empty);
+}
+}
+
+namespace
+{
+using namespace plugkit::ui;
+
+void key (Host& host, juce::Button& button)
+{
+    REQUIRE (button.isEnabled());
+    button.grabKeyboardFocus();
+    REQUIRE (host.settleUntil ([&] { return button.hasKeyboardFocus (false); }));
+    REQUIRE (host.press (juce::KeyPress (juce::KeyPress::returnKey)));
+    host.settle (160);
+}
+
+TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the processor")
+{
+    Host host;
+    auto& p = host.processor;
+    auto& live = host.showing<staple::PillButton> ("Learn");
+    CHECK_FALSE (live.isEnabled());
+    CHECK (live.getDescription().contains ("Monitor"));
+    key (host, host.showing<juce::Button> ("Monitor"));
+    REQUIRE (p.qualityPending());
+    p.setRateAndBufferSizeDetails (48000, 512);
+    p.prepareToPlay (48000, 512);
+    host.settle (180);
+    CHECK (host.showing<juce::Label> ("Prepared latency").getText().contains ("21.3 ms"));
+    auto& view = host.showing<NoiseView>();
+    CHECK_FALSE (view.confidence());
+    CHECK (view.harmonics() == 0);
+    for (auto title : { "Hum", "Denoise", "Expand" })
+        key (host, host.showing<staple::IconButton> (title));
+    key (host, host.showing<juce::Button> ("Adaptive"));
+    key (host, host.showing<juce::Button> ("Subtraction"));
+    const auto s = p.heldSettings();
+    CHECK (s.hum.mode == HumMode::adaptive);
+    CHECK (s.denoise.enabled);
+    CHECK (s.denoise.algorithm == Algorithm::subtraction);
+    CHECK (s.expand.enabled);
+    Stream stream;
+    stream.play (p, 40000);
+    host.settle (180);
+    REQUIRE (view.confidence());
+    CHECK (*view.confidence() > 0.5);
+    CHECK (std::abs (view.fundamentalHz() - 60) < 3);
+    CHECK (view.harmonics() == 8);
+    CHECK (host.showing<PeakMeter> ("Input dBFS").bars() == 2);
+    key (host, live);
+    INFO (host.showing<Body>().statusText().toStdString());
+    REQUIRE (view.isCapturing());
+    stream.play (p, 86400);
+    host.settle (180);
+    auto data = p.display();
+    CAPTURE (int (data.capture.state), int (data.capture.error), data.capture.receivedSamples, data.rejected, data.pending);
+    REQUIRE (view.isCapturing());
+    host.editor.reset();
+    host.editor.reset (p.createEditor());
+    host.editor->addToDesktop (0);
+    host.editor->setVisible (true);
+    host.settle (180);
+    CHECK (std::abs (host.showing<Body>().progress() - 0.6) < 1e-6);
+    key (host, host.showing<staple::PillButton> ("Cancel"));
+    CHECK_FALSE (host.showing<NoiseView>().isCapturing());
+    key (host, host.showing<staple::PillButton> ("Learn"));
+    stream.play (p, 144000);
+    host.settle (180);
+    REQUIRE (host.showing<NoiseView>().hasOverlay());
+    key (host, host.showing<staple::PillButton> ("Clear"));
+    CHECK_FALSE (host.showing<NoiseView>().hasOverlay());
+    key (host, host.showing<staple::PillButton> ("Listen Removed"));
+    CHECK (p.listeningRemoved());
+    host.showing<PeakMeter> ("Removed dBFS");
+    key (host, host.showing<juce::Button> ("Static"));
+    stream.play (p, 12000);
+    host.settle (180);
+    CHECK_FALSE (host.showing<NoiseView>().confidence());
+    auto& frequency = host.showing<staple::Knob> ("Frequency");
+    frequency.grabKeyboardFocus();
+    REQUIRE (host.settleUntil ([&] { return frequency.hasKeyboardFocus (false); }));
+    for (int digit : { 5, 6, 5 })
+    {
+        REQUIRE (host.press (juce::KeyPress ('0' + digit)));
+        CHECK (std::abs (host.value ("hum_frequency") - 10.f * float (digit)) < 0.01f);
+    }
+    stream.play (p, 512);
+    host.settle (180);
+    CHECK (p.display().pending);
+    CHECK (std::abs (host.showing<NoiseView>().fundamentalHz() - 60) < 0.01);
+    p.prepareToPlay (48000, 512);
+    stream.play (p, 512);
+    host.settle (180);
+    CHECK_FALSE (p.display().pending);
+    CHECK (std::abs (host.showing<NoiseView>().fundamentalHz() - 50) < 0.01);
+    key (host, host.showing<FooterAdvanced>());
+    for (auto name : { "Attack", "Hold", "Release", "Hysteresis", "Q", "Gate floor", "Hum hysteresis" })
+        CHECK (host.showing<staple::Knob> (name).getWidth() > 0);
+}
+
+TEST_CASE ("Profile workflow keeps controls inside the editor at every offered scale")
+{
+    Host host;
+    auto& editor = dynamic_cast<PluginEditor&> (*host.editor);
+    key (host, host.showing<FooterAdvanced>());
+    for (int percent : uiScale::percents)
+    for (auto size : { juce::Point<int> { 960, 600 }, juce::Point<int> { 2560, 1600 } })
+    {
+        CAPTURE (percent, size.x, size.y);
+        host.processor.session().pickUiScale (percent);
+        host.processor.session().setEditorSize (size);
+        editor.applyUiScale();
+        host.settle();
+        auto plot = host.inEditor (host.showing<NoiseView>());
+        REQUIRE (plot.getHeight() >= 90);
+        for (auto* dial : host.findAll<staple::Knob>())
+        {
+            if (! dial->isShowing()) continue;
+            auto bounds = host.inEditor (*dial);
+            CHECK_FALSE (dial->getTitle().isEmpty());
+            CHECK (editor.getLocalBounds().contains (bounds));
+            CHECK_FALSE (bounds.intersects (plot));
+        }
+        for (auto* button : host.findAll<staple::PillButton>())
+            if (button->isShowing())
+                CHECK (editor.getLocalBounds().contains (host.inEditor (*button)));
+    }
+}
+
+TEST_CASE ("Profile workflow renders prepared Monitor and real capture progress", "[.screens]")
+{
+    Host host;
+    Stream stream;
+    auto& p = host.processor;
+    for (auto id : { "hum_enabled", "denoise_enabled", "expand_enabled" })
+        host.set (id, 1);
+    host.set ("hum_mode", 2);
+    host.set ("denoise_amount", 65);
+    host.set ("denoise_sensitivity", 2);
+    p.requestQuality (Quality::monitor);
+    p.setRateAndBufferSizeDetails (48000, 512);
+    p.prepareToPlay (48000, 512);
+    host.fixTickSeconds (1.0 / 60);
+    auto& body = host.showing<Body>();
+    auto& view = host.showing<NoiseView>();
+    stream.play (p, 32000);
+    body.tick (1.0 / 60);
+    REQUIRE (p.learn());
+    for (int i = 0; i < 180; ++i)
+    {
+        stream.play (p, 800);
+        body.tick (1.0 / 60);
+    }
+    REQUIRE (p.display().status == ProfileStatus::ready);
+    for (int i = 0; i < 20; ++i)
+    {
+        stream.play (p, 800, 0.023f, true);
+        body.tick (1.0 / 60);
+    }
+    host.settle (120);
+    CHECK (view.hasOverlay());
+    CHECK_FALSE (view.isCapturing());
+    CHECK (body.statusText() == "Profile ready");
+    harness::writeSnapshot (*host.editor, "profile-ready");
+    REQUIRE (p.learn());
+    for (int i = 0; i < 108; ++i)
+    {
+        stream.play (p, 800);
+        body.tick (1.0 / 60);
+    }
+    host.settle (120);
+    CHECK (view.isCapturing());
+    CHECK (std::abs (body.progress() - 0.6) < 1e-6);
+    CHECK (p.display().capture.receivedSamples == 86400);
+    harness::writeSnapshot (*host.editor, "learning");
+    key (host, host.showing<FooterAdvanced>());
+    auto& editor = dynamic_cast<PluginEditor&> (*host.editor);
+    for (int scale : { 75, 200 })
+    {
+        p.session().pickUiScale (scale);
+        p.session().setEditorSize (scale == 75 ? juce::Point<int> (960, 600) : juce::Point<int> (1200, 760));
+        editor.applyUiScale();
+        host.settle (100);
+        harness::writeSnapshot (*host.editor, scale == 75 ? "compact" : "expanded", {}, 1);
+    }
+}
+}
+
+TEST_CASE ("Profile workflow handles concurrent display, recording and clear without callback allocation")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    host::TemporaryProcessor p;
+    p.requestQuality (Quality::monitor);
+    p.prepareToPlay (48000, 256);
+    REQUIRE (p.learn());
+    std::atomic<bool> started { false }, done { false };
+    std::size_t allocations = 0;
+    std::thread render ([&] {
+        juce::AudioBuffer<float> data (2, 256);
+        juce::MidiBuffer midi;
+        started = true;
+        for (int i = 0; i < 1800; ++i)
+        {
+            data.clear();
+            data.setSample (0, 0, 0.125f);
+            plugkit::test::AllocationGuard guard;
+            p.processBlock (data, midi);
+            allocations += guard.allocations();
+        }
+        done = true;
+    });
+    while (! started) std::this_thread::yield();
+    int reads = 0;
+    bool valid = true;
+    while (! done)
+    {
+        auto frame = p.display();
+        valid &= frame.capture.receivedSamples <= frame.capture.requiredSamples;
+        if (++reads == 5) p.clear();
+        if (reads == 10) p.learn();
+        std::this_thread::yield();
+    }
+    render.join();
+    CHECK (valid);
+    CHECK (reads > 0);
+    CHECK (allocations == 0);
+    p.clear();
+    CHECK_FALSE (p.display().profile);
+}
+
+TEST_CASE ("Profile workflow text and signal colours remain legible against the editor surface")
+{
+    using namespace staple::tokens::colour;
+    auto luminance = [] (juce::Colour c) {
+        auto linear = [] (double x) { return x <= 0.04045 ? x / 12.92 : std::pow ((x + 0.055) / 1.055, 2.4); };
+        return 0.2126 * linear (c.getFloatRed()) + 0.7152 * linear (c.getFloatGreen()) + 0.0722 * linear (c.getFloatBlue());
+    };
+    for (auto ink : { text1, text2, text3, anSc, curveMain })
+    {
+        const auto contrast = (luminance (bg0.overlaidWith (ink)) + 0.05) / (luminance (bg0) + 0.05);
+        CAPTURE (ink.toString().toStdString(), contrast);
+        CHECK (contrast >= 4.5);
+    }
+}

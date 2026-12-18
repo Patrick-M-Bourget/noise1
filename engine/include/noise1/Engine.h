@@ -3,8 +3,10 @@
 #include "noise1/Settings.h"
 #include <plugkit/NoiseProfileCodec.h>
 
+#include <plugkit/TapRing.h>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <mutex>
 
 namespace noise1
@@ -45,6 +47,9 @@ public:
     plugkit::dynamics::NoiseProfileLearner::Readout learnReadout() const;
     bool acceptLearn (std::uint64_t generation);
     double humConfidence() const;
+    Hum soundingHum() const;
+    // Single display reader. Only actual post-hum capture samples enter this tap.
+    plugkit::MeanTap captureTap;
 
     // Control threads only, never in the callback. Call submitLearned after
     // acceptance. Offline, call it synchronously between blocks. Keep control work
@@ -54,7 +59,10 @@ public:
     bool restoreProfile (std::uint64_t generation, plugkit::dynamics::NoiseProfileCodec::View bytes);
     bool clearProfile (std::uint64_t generation);
     Bytes saveProfile() const;
-    ProfileStatus profileStatus() const;
+    // A coherent display snapshot. Session data and activation belong to the
+    // same generation even when host restore runs on a worker.
+    using Profile = plugkit::dynamics::NoiseProfile;
+    ProfileStatus profileStatus (std::optional<Profile>* saved = nullptr, bool* activated = nullptr) const;
 
 private:
     struct Stream;
@@ -62,6 +70,7 @@ private:
     Settings current;
     mutable std::mutex sessionLock; // UI and host state methods only
     Bytes session;
+    std::optional<Profile> decoded;
     std::uint64_t sessionGeneration = 0;
     bool invalidSession = false;
 };

@@ -23,6 +23,7 @@ juce_add_plugin(noise1
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(noise1 PRIVATE
+    Body.cpp
     Parameters.cpp
     PluginEditor.cpp
     PluginProcessor.cpp)

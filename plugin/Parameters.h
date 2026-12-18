@@ -28,6 +28,28 @@ public:
 private:
     std::atomic<float>* outputGain;
     std::atomic<float>* globalBypass;
+    std::atomic<float>* hum_enabled;
+    std::atomic<float>* hum_mode;
+    std::atomic<float>* hum_frequency;
+    std::atomic<float>* hum_depth;
+    std::atomic<float>* hum_harmonics;
+    std::atomic<float>* hum_q;
+    std::atomic<float>* hum_gate_floor;
+    std::atomic<float>* hum_hysteresis;
+    std::atomic<float>* denoise_enabled;
+    std::atomic<float>* denoise_algorithm;
+    std::atomic<float>* denoise_sensitivity;
+    std::atomic<float>* denoise_amount;
+    std::atomic<float>* denoise_floor;
+    std::atomic<float>* expand_enabled;
+    std::atomic<float>* expand_ratio;
+    std::atomic<float>* expand_threshold;
+    std::atomic<float>* expand_range;
+    std::atomic<float>* expand_attack;
+    std::atomic<float>* expand_hold;
+    std::atomic<float>* expand_release;
+    std::atomic<float>* expand_hysteresis;
+    std::atomic<float>* mix;
 };
 
 } // namespace noise1::parameters
