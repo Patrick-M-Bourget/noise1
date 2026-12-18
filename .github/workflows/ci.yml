@@ -117,6 +117,15 @@ jobs:
         timeout-minutes: 15
         run: '"$PLUGKIT/scripts/check.sh" test'
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify synthetic audio and attribution
+        run: |
+          python -m pip install -r tests/evidence/requirements.txt
+          python -m unittest discover tests/evidence
+
       # ThreadSanitizer and plugin validation are the slowest macOS steps, and macOS runners are the scarce ones, so a
       # pull request leaves them out (as eq1 does) and they run on main after the merge. Windows still validates on
       # pull requests: its runners don't queue.

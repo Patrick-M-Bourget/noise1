@@ -2,6 +2,8 @@
 
 noise1 is a mono/stereo noise suppression plugin in development. The Engine composes hum reduction, noise profile learning, spectral denoising and downward expansion. The default Live path preserves the input with zero latency. The editor compares incoming audio with a learned noise profile and lets you audition what the processing removes.
 
+See the [N8 measurements and release blockers](docs/validation.md) and [reproduction instructions](docs/evidence/README.md).
+
 ## Product and integration
 
 The [noise1 plan](https://github.com/Patrick-M-Bourget/plugkit/issues/523) tracks integration. The [engineering specification](https://github.com/Patrick-M-Bourget/plugkit/blob/noise1-plan/docs/noise1.md) defines the signal flow and the approved editor. The [validation plan](https://github.com/Patrick-M-Bourget/plugkit/blob/noise1-plan/docs/noise1-validation.md) separates Engine checks from host integration and acoustic evaluation.
