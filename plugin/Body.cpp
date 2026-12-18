@@ -191,7 +191,7 @@ double Body::progress() const
 String Body::statusText() const
 {
     if (capturing()) return "Learning noise";
-    if (state.bypassed || owner.heldSettings().globalBypass) return "Bypassed";
+    if (state.bypassed || owner.heldSettings().globalBypass) return {};
     if (owner.preparedQuality() == Quality::live) return "Learn needs Monitor or Studio";
     if (state.pending) return "Prepare to apply Hum";
     if (state.rejected) return "Try Learn again";
@@ -257,7 +257,8 @@ void Body::tick (double seconds)
                                       : live ? "Choose Monitor or Studio and prepare before learning."
                                              : "Capture three seconds of noise alone. Success replaces the previous profile.");
     learn.setDescription (capturing() ? statusText() + " " + valueText::percent (progress() * 100) : statusText());
-    juce::String description = "Input in dBFS, 20 Hz to 20 kHz. " + statusText();
+    juce::String description = "Input in dBFS, 20 Hz to 20 kHz";
+    if (statusText().isNotEmpty()) description += ". " + statusText();
     if (view.harmonics())
         description += ". Hum " + valueText::frequency (view.fundamentalHz());
     if (const auto certainty = view.confidence())
