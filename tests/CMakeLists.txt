@@ -46,6 +46,7 @@ if(NOISE1_BUILD_PLUGIN)
         plugin/RoutingTest.cpp
         plugin/WorkflowTest.cpp
         plugin/StateTest.cpp
+        plugin/PresetTest.cpp
         plugin/TailAndLatencyTest.cpp
     )
     # plugkit-ui's headers, not its sources, which compile into the plugin target alone.
@@ -55,6 +56,7 @@ if(NOISE1_BUILD_PLUGIN)
         $<TARGET_PROPERTY:plugkit-ui,INTERFACE_INCLUDE_DIRECTORIES>)
     target_compile_definitions(noise1_plugin_tests PRIVATE $<TARGET_PROPERTY:noise1,COMPILE_DEFINITIONS>)
     # The Factory folder, so a test can check every file in it is bundled.
+    target_compile_definitions(noise1_plugin_tests PRIVATE NOISE1_ROOT="${PROJECT_SOURCE_DIR}")
     target_compile_definitions(noise1_plugin_tests PRIVATE NOISE1_FACTORY_PRESETS="${PROJECT_SOURCE_DIR}/presets/factory")
     target_link_libraries(noise1_plugin_tests PRIVATE noise1 noise1::engine plugkit::test_support plugkit::editor_harness Catch2::Catch2WithMain)
     # The editor harness reads NOISE1_SCREENS, where check.sh screens writes the snapshots (plugkit's README.md,
@@ -66,6 +68,8 @@ if(NOISE1_BUILD_PLUGIN)
     set_property(SOURCE ${noise1_plugin_test_sources} APPEND PROPERTY COMPILE_OPTIONS
         $<$<CXX_COMPILER_ID:AppleClang,Clang>:-Wno-float-equal>)
     catch_discover_tests(noise1_plugin_tests)
+    add_test(NAME noise1_session_reload COMMAND "${CMAKE_COMMAND}"
+        "-Dprocessor=$<TARGET_FILE:noise1_plugin_tests>" -P "${CMAKE_CURRENT_SOURCE_DIR}/Reload.cmake")
 
     # Every parameter's text reads back through the CLAP, as a host converts it (plugkit's README.md, "Building a
     # plugin").

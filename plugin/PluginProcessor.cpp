@@ -7,7 +7,7 @@
 #include "plugkit/ui/HostTransport.h"
 
 #include <limits>
-
+#include <sstream>
 #include <utility>
 
 namespace noise1
@@ -17,6 +17,32 @@ namespace
 {
 
 const juce::Identifier versionProperty { "version" };
+
+// A malformed number should use the parameter default. JUCE's permissive
+// string conversion would accept a numeric prefix or turn arbitrary text into zero.
+void validateSettings (juce::ValueTree tree)
+{
+    juce::StringArray seen;
+    for (int i = 0; i < tree.getNumChildren();)
+    {
+        auto item = tree.getChild (i);
+        if (item.hasType ("PARAM"))
+        {
+            auto id = item.getProperty ("id").toString();
+            const auto text = item.getProperty ("value").toString().trim().toStdString();
+            double number = 0;
+            std::istringstream input (text);
+            input.imbue (std::locale::classic());
+            if (! (input >> number) || ! input.eof() || ! std::isfinite (number) || seen.contains (id))
+            {
+                tree.removeChild (i, nullptr);
+                continue;
+            }
+            seen.add (id);
+        }
+        ++i;
+    }
+}
 
 // Brings a saved state, or a Preset, from an older version up to stateVersion, one version at a time.
 void migrate (juce::ValueTree& state)
@@ -37,6 +63,34 @@ void migrate (juce::ValueTree& state)
         state.removeProperty ("quality", nullptr);
         state.setProperty (versionProperty, 3, nullptr);
     }
+    // V3 used a single profile for both sides. Migrate it to both, even
+    // when B was selected at the time of saving. Old settings-only presets
+    // have no such properties and leave the current measurement alone.
+    auto compare = state.getChildWithName (plugkit::ui::ABCompare::stateType);
+    if (version == 3 && (state.hasProperty ("quality") || state.hasProperty ("noiseProfile")))
+    {
+        juce::ValueTree snapshot ("PresetData");
+        snapshot.setProperty ("quality", state.getProperty ("quality", 0).toString(), nullptr);
+        if (state.hasProperty ("noiseProfile"))
+            snapshot.setProperty ("noiseProfile", state.getProperty ("noiseProfile"), nullptr);
+        if (compare.isValid())
+        {
+            compare.appendChild (snapshot, nullptr);
+            for (auto side : compare)
+                if (side.hasType ("Side") || side.hasType ("LoadedPreset"))
+                    side.appendChild (snapshot.createCopy(), nullptr);
+        }
+        else
+            state.appendChild (snapshot, nullptr);
+    }
+    state.removeProperty ("quality", nullptr);
+    state.removeProperty ("noiseProfile", nullptr);
+    validateSettings (state);
+    for (auto side : compare)
+        if (side.hasType ("Side") || side.hasType ("LoadedPreset"))
+            validateSettings (side);
+    if (version < 4)
+        state.setProperty (versionProperty, 4, nullptr);
 }
 
 // The Factory Presets the plugin bundles (presets/factory), each named by its file's name without the extension.
@@ -54,7 +108,7 @@ std::vector<plugkit::ui::PresetLibrary::FactoryPresetData> factoryPresets (const
     return presets;
 }
 
-plugkit::ui::Session::Config sessionConfig (juce::File userSettingsFile, juce::File presetFolder)
+plugkit::ui::Session::Config sessionConfig (juce::File userSettingsFile, juce::File presetFolder, plugkit::ui::PresetData data)
 {
     plugkit::ui::Session::Config config;
     config.productName = "noise1";
@@ -64,6 +118,7 @@ plugkit::ui::Session::Config sessionConfig (juce::File userSettingsFile, juce::F
     config.factoryPresets = factoryPresets (config.presetFileExtension);
     config.stateVersion = PluginProcessor::stateVersion;
     config.migrate = migrate;
+    config.presetData = std::move (data);
     config.mixParameterId = "mix";
     config.window = PluginProcessor::window;
     config.userSettingsFile = std::move (userSettingsFile);
@@ -80,7 +135,8 @@ PluginProcessor::PluginProcessor (juce::File userSettingsFile, juce::File preset
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       parameters (*this, nullptr, "noise1", parameters::createLayout()),
-      sessionState (*this, parameters, sessionConfig (std::move (userSettingsFile), std::move (presetFolder)))
+      sessionState (*this, parameters, sessionConfig (std::move (userSettingsFile), std::move (presetFolder),
+          { [this] { return capturePresetData(); }, [this] (const juce::ValueTree& data) { applyPresetData (data); } }))
 {
 }
 
@@ -260,35 +316,28 @@ juce::AudioProcessorEditor* PluginProcessor::createEditor()
     return new PluginEditor (*this);
 }
 
-void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::ValueTree PluginProcessor::capturePresetData()
 {
+    std::lock_guard lock (dataLock);
     engine.submitLearned();
-    auto state = sessionState.saved();
-    state.setProperty ("quality", int (requestedQuality()), nullptr);
-    const auto bytes = engine.saveProfile();
-    if (! bytes.empty())
-        state.setProperty ("noiseProfile", juce::MemoryBlock (bytes.data(), bytes.size()).toBase64Encoding(), nullptr);
-    else
-        state.removeProperty ("noiseProfile", nullptr);
-    if (const auto xml = state.createXml())
-        copyXmlToBinary (*xml, destData);
+    if (auto bytes = engine.changedProfile (encodedGeneration))
+        encodedProfile = bytes->empty() ? juce::String() : juce::MemoryBlock (bytes->data(), bytes->size()).toBase64Encoding();
+    juce::ValueTree snapshot ("PresetData");
+    snapshot.setProperty ("quality", juce::String (int (requestedQuality())), nullptr);
+    if (encodedProfile.isNotEmpty())
+        snapshot.setProperty ("noiseProfile", encodedProfile, nullptr);
+    return snapshot;
 }
 
-void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
+void PluginProcessor::applyPresetData (const juce::ValueTree& state)
 {
+    std::lock_guard lock (dataLock);
     setListenRemoved (false);
-    const auto xml = getXmlFromBinary (data, sizeInBytes);
-    if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
-        return;
-    auto state = juce::ValueTree::fromXml (*xml);
-    migrate (state);
-    const int quality = state.getProperty ("quality", 0);
-    requestQuality (quality >= 0 && quality <= 2 ? Quality (quality) : Quality::live);
-    state.removeProperty ("quality", nullptr);
+    const auto quality = state.getProperty ("quality").toString();
+    requestQuality (quality == "1" ? Quality::monitor : quality == "2" ? Quality::studio : Quality::live);
     const auto generation = ++sequence;
     command = generation * 2;
     const auto text = state.getProperty ("noiseProfile").toString();
-    state.removeProperty ("noiseProfile", nullptr);
     if (text.isEmpty())
         engine.clearProfile (generation);
     else
@@ -302,6 +351,24 @@ void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
         else
             engine.restoreProfile (generation, {});
     }
+}
+
+void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (const auto xml = sessionState.saved().createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void PluginProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    setListenRemoved (false);
+    const auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
+        return;
+    auto state = juce::ValueTree::fromXml (*xml);
+    // Early V3 hosts can lack a comparison node.
+    if (int (state.getProperty (versionProperty, 0)) == 3 && ! state.getChildWithName (plugkit::ui::ABCompare::stateType).isValid())
+        state.appendChild (plugkit::ui::ABCompare::initialState(), nullptr);
     sessionState.restore (state);
     reset();
 }

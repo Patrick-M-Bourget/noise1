@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<noise1 version="4">
+  <PARAM id="expand_enabled" value="1"/>
+  <PARAM id="expand_ratio" value="1.5"/>
+  <PARAM id="expand_threshold" value="-55"/>
+  <PARAM id="expand_range" value="6"/>
+  <PARAM id="expand_hold" value="60"/>
+  <PARAM id="expand_release" value="220"/>
+</noise1>

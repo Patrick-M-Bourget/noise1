@@ -9,6 +9,7 @@
 
 #include <plugkit/LatestValue.h>
 #include <atomic>
+#include <mutex>
 #include <optional>
 
 namespace noise1
@@ -97,7 +98,9 @@ public:
     // older one up to it one version at a time. Bump it, and add a step to the migration, whenever the format changes.
     // Version 1 is the parameters' state with its version; version 2 adds A/B Compare.
     // Version 3 adds the module controls and optional calibrated session profile.
-    static constexpr int stateVersion = 3;
+    // Version 4 keeps a PresetData child on the active comparison, each
+    // inactive side and the settings in user presets.
+    static constexpr int stateVersion = 4;
     // The window's logical size (as at 100% UI Scale), and its limits: at the minimum the header's groups fit.
     static constexpr plugkit::ui::Session::Window window { { 1200, 760 }, { 960, 600 }, { 2560, 1600 } };
 
@@ -119,6 +122,8 @@ public:
     void reportLatency() { latency.report(); }
 
 private:
+    juce::ValueTree capturePresetData();
+    void applyPresetData (const juce::ValueTree&);
     void timerCallback() override;
     // The low bit selects Learn. Even commands cancel or invalidate work.
     std::atomic<std::uint64_t> sequence { 0 }, command { 0 }, finished { 0 };
@@ -140,8 +145,13 @@ private:
 
     juce::AudioProcessorValueTreeState parameters;
     parameters::SettingsReader reader { parameters };
-    plugkit::ui::Session sessionState;
     Engine engine;
+    // Message and host-state threads only. Cache the encoded profile for the
+    // header's Modified check, which can run on every editor tick.
+    std::mutex dataLock;
+    std::uint64_t encodedGeneration = 0;
+    juce::String encodedProfile;
+    plugkit::ui::Session sessionState;
     // The Settings last handed to the Engine, on the audio thread only.
     Settings publishedSettings;
     Hum preparedBank;

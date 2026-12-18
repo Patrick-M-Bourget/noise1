@@ -149,7 +149,13 @@ Body::Body (PluginProcessor& p)
         else owner.learn();
         tick (0);
     };
-    clear.onClick = [this] { owner.clear(); tick (0); };
+    clear.onClick = [this] {
+        auto& edits = owner.session().editHistory();
+        edits.beginTransaction();
+        owner.clear();
+        edits.endTransaction();
+        tick (0);
+    };
     listen.setCompact (staple::Icon::headphones);
     listen.setClickingTogglesState (true);
     listen.onClick = [this] { owner.setListenRemoved (listen.getToggleState()); tick (0); };

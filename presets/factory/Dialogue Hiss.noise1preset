@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<noise1 version="4">
+  <PARAM id="denoise_enabled" value="1"/>
+  <PARAM id="denoise_algorithm" value="0"/>
+  <PARAM id="denoise_amount" value="35"/>
+  <PARAM id="denoise_floor" value="9"/>
+</noise1>

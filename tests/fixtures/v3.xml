@@ -1,0 +1,5 @@
+<noise1 version="3" quality="1">
+  <PARAM id="denoise_enabled" value="1"/>
+  <PARAM id="mix" value="74"/>
+  <ABCompare active="A"><Side><PARAM id="mix" value="25"/></Side></ABCompare>
+</noise1>

@@ -27,7 +27,12 @@ plugkit::ui::PluginFooter::Config footerConfig (PluginProcessor& p)
 
 Footer::Footer (PluginProcessor& p)
     : PluginFooter (p, p.parameterState(), p.session(), footerConfig (p)), owner (p),
-      quality ("Quality", { "Live", "Monitor", "Studio" }, [&p] (int i) { p.requestQuality (Quality (i)); })
+      quality ("Quality", { "Live", "Monitor", "Studio" }, [&p] (int i) {
+          auto& history = p.session().editHistory();
+          history.beginTransaction();
+          p.requestQuality (Quality (i));
+          history.endTransaction();
+      })
 {
     for (auto* label : { &caption, &latency })
     {

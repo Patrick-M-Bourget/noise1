@@ -498,6 +498,15 @@ Engine::Bytes Engine::saveProfile() const
     return session;
 }
 
+std::optional<Engine::Bytes> Engine::changedProfile (std::uint64_t& lastGeneration) const
+{
+    std::lock_guard lock (sessionLock);
+    if (lastGeneration == sessionGeneration)
+        return {};
+    lastGeneration = sessionGeneration;
+    return session;
+}
+
 ProfileStatus Engine::profileStatus (std::optional<Profile>* saved, bool* activated) const
 {
     std::lock_guard lock (sessionLock);
