@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reduced attack loss in spectral modes and protected fading notes when denoising and expansion run together.
+
 - Added a synthetic validation renderer, stem replay, session-independent test fixtures and opt-in processor timing measurements.
 
 - Froze the host parameter mappings. Added independent A/B profiles, user presets with learned bins, migration from older sessions and four factory starting points. Preset recall ends Learn and Listen Removed. Quality and Clear support undo and redo.

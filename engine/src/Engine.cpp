@@ -58,6 +58,71 @@ void configure (plugkit::Smoother& smoother, double rate, double value)
     smoother.reset (value);
 }
 
+// Detect attacks in the linked post-Hum signal. A short protection envelope
+// keeps a long spectral frame from smearing an onset. When expansion follows
+// denoising, extend protection into the decay so the two reductions do not
+// compound on the end of a note. The detector always runs on aligned samples.
+struct Preservation
+{
+    double fastPole, bodyPole, slowPole, attackRelease, fade, recovery, sustainPole;
+    double band[2] {};
+    double fast {}, body {}, slow {}, attack {}, decay {}, contribution {}, peak {};
+    int hold {}, warm {}, holdSamples {}, warmSamples {};
+
+    explicit Preservation (double rate)
+        : fastPole (plugkit::onePoleCoefficient (.001 * rate)),
+          bodyPole (plugkit::onePoleCoefficient (.005 * rate)),
+          slowPole (plugkit::onePoleCoefficient (.080 * rate)),
+          attackRelease (std::exp (-1 / (.025 * rate))),
+          fade (plugkit::onePoleCoefficient (.008 * rate)),
+          recovery (plugkit::onePoleCoefficient (.2 * rate)),
+          sustainPole (plugkit::onePoleCoefficient (rate / (2 * std::numbers::pi * 3500))),
+          holdSamples (int (.4 * rate)), warmSamples (int (.04 * rate)) {}
+
+    // Return only the low/mid part of the lost sustain. Restoring the
+    // entire residual would bring broadband hiss back with the note.
+    float restore (int c, double weight, double reference, float wet)
+    {
+        band[c] += sustainPole * (reference - wet - band[c]);
+        return weight > 0 ? static_cast<float> (wet + weight * band[c]) : wet;
+    }
+
+    struct Weights { double onset, release; };
+
+    Weights next (double power, double combinedAmount)
+    {
+        fast += fastPole * (power - fast);
+        body += bodyPole * (power - body);
+        // Bootstrap the comparison level from actual audio, excluding
+        // the FFT startup zeros. A stationary input should not key itself.
+        if (warm < warmSamples)
+        {
+            slow += (power - slow) / ++warm;
+            return {};
+        }
+        slow += slowPole * (power - slow);
+        const double baseline = std::max (slow, 1e-16);
+        attack = std::max (attack * attackRelease, .65 * std::clamp ((fast / baseline - 3) / 4, 0., 1.));
+        if (body > 3.5 * baseline)
+        {
+            if (! hold) peak = 0;
+            hold = holdSamples;
+        }
+        if (hold > 0)
+        {
+            peak = std::max (peak, body);
+            --hold;
+        }
+        // Scale protection in as the 5 ms energy falls from 75% to 25%
+        // of its peak. A sustained level leaves full suppression available.
+        const double drop = std::clamp (1.5 - 2 * body / std::max (peak, 1e-16), 0., 1.);
+        const double target = hold > 0 ? .9 * drop : 0.;
+        decay += (target > decay ? fade : recovery) * (target - decay);
+        contribution += fade * (combinedAmount - contribution);
+        return { attack, contribution * decay };
+    }
+};
+
 struct Piece
 {
     float data[2][plugkit::runSamples];
@@ -98,12 +163,14 @@ struct Engine::Stream
     std::optional<NoiseProfileExchange> exchange;
     SpectralDenoiseStage denoiser;
     GateStage gate;
-    plugkit::DelayLine dryDelay;
+    plugkit::DelayLine dryDelay, referenceDelay;
+    Preservation preservation;
+    double spectralAmount {};
     plugkit::Smoother mix, gain, bypass, transition;
 
     Stream (double sampleRate, int count, const Settings& s)
         : rate (sampleRate), channels (count), latency (latencySamplesFor (s, rate)),
-          preparedHum (s.hum), mode (s.hum.mode), target (mode)
+          preparedHum (s.hum), mode (s.hum.mode), target (mode), preservation (rate)
     {
         const auto& h = preparedHum;
         humId = fingerprint (h);
@@ -116,6 +183,7 @@ struct Engine::Stream
         silent = banks;
         if (latency)
         {
+            referenceDelay.prepare (count, latency);
             exchange.emplace (rate, count, latency);
             denoiser.prepareUpdates (*exchange);
             learner.prepare (rate, count, latency);
@@ -132,7 +200,8 @@ struct Engine::Stream
 
     void setDenoise (const Denoise& d)
     {
-        denoiser.setControls ({ d.enabled ? static_cast<float> (d.amount) : 0.0f,
+        spectralAmount = d.enabled ? std::clamp (d.amount, 0.0, 1.0) : 0;
+        denoiser.setControls ({ static_cast<float> (spectralAmount),
                                 static_cast<float> (d.sensitivityDb), static_cast<float> (d.floorDb),
                                 d.algorithm == Algorithm::wiener ? SpectralDenoiseMode::wiener
                                                                  : SpectralDenoiseMode::subtraction });
@@ -141,6 +210,8 @@ struct Engine::Stream
     void reset (const Settings& s)
     {
         dryDelay.clear();
+        if (latency) referenceDelay.clear();
+        preservation = Preservation (rate);
         banks = silent;
         mode = target = s.hum.mode;
         transition.reset (0);
@@ -251,6 +322,8 @@ struct Engine::Stream
             if (capture.state == NoiseProfileLearner::State::capturing)
                 tap.push ({ piece.channels, channels, std::min (piece.numSamples, capture.requiredSamples - capture.receivedSamples) });
             learner.consume ({ piece.channels, channels, piece.numSamples });
+            auto reference = next.copy (piece);
+            referenceDelay.process (reference);
             denoiser.process (piece);
             // After a seek, P5's internal timeline is already running. Discard
             // any pre-echo of the first new frame before it can key the Gate.
@@ -261,6 +334,34 @@ struct Engine::Stream
                     std::fill_n (piece.channels[c], leading, 0.0f);
             }
         }
+        Preservation::Weights protection[plugkit::runSamples] {};
+        if (latency)
+            for (int i = 0; i < piece.numSamples; ++i)
+            {
+                if (clock + static_cast<Id> (i) < static_cast<Id> (latency))
+                    continue;
+                double power = 0;
+                bool changed = false;
+                for (int c = 0; c < channels; ++c)
+                {
+                    const double x = next.data[c][i];
+                    power += x * x;
+                    changed |= std::abs (piece.channels[c][i] - x) > 1e-10;
+                }
+                // Use the actual P5 correction. Denoise can be enabled
+                // without a compatible profile, in which case Expand must
+                // behave exactly as it would on the aligned post-Hum signal.
+                protection[i] = preservation.next (power / channels, changed && ! gate.isOff() ? spectralAmount : 0.);
+                if (protection[i].onset <= 0)
+                    continue;
+                for (int c = 0; c < channels; ++c)
+                {
+                    auto& sample = piece.channels[c][i];
+                    const double difference = double (next.data[c][i]) - sample;
+                    if (std::abs (difference) > 0)
+                        sample = static_cast<float> (sample + protection[i].onset * difference);
+                }
+            }
         if (! gate.isOff())
             gate.process (piece, nullptr);
         for (int i = 0; i < piece.numSamples; ++i)
@@ -269,6 +370,8 @@ struct Engine::Stream
             for (int c = 0; c < channels; ++c)
             {
                 auto& wet = piece.channels[c][i];
+                if (latency)
+                    wet = preservation.restore (c, protection[i].release, next.data[c][i], wet);
                 const double drySample = aligned.channels[c][i];
                 const double monitor = removed ? drySample - wet : (1 - m) * drySample + m * wet;
                 wet = static_cast<float> (trim * monitor);

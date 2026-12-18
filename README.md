@@ -2,7 +2,9 @@
 
 noise1 is a mono/stereo noise suppression plugin in development. The Engine composes hum reduction, noise profile learning, spectral denoising and downward expansion. The default Live path preserves the input with zero latency. The editor compares incoming audio with a learned noise profile and lets you audition what the processing removes.
 
-See the [N8 measurements and release blockers](docs/validation.md) and [reproduction instructions](docs/evidence/README.md).
+See the [N8 measurements and release blockers](docs/validation.md), [DSP retest](docs/evidence/retest/README.md) and [reproduction instructions](docs/evidence/README.md).
+
+In Monitor and Studio, noise1 compares short and long power estimates on the aligned post-Hum signal. It eases spectral reduction on sudden attacks. When Denoise and Expand are both reducing a sound, it also restores part of a fading note’s low and mid frequencies. This can leave more background during the note. The detector links channels, uses the existing delay and resets on a seek. Live is unchanged.
 
 ## Product and integration
 
