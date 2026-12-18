@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Updated Plugkit for adaptive and gated hum detection. The macOS aggregate benchmark now records thread CPU time and counts deadlines missed on synchronized FFT hops.
+- The macOS aggregate benchmark now records thread CPU time and counts deadlines missed on synchronized FFT hops.
 
 - Reduced attack loss in spectral modes and protected fading notes when denoising and expansion run together.
 

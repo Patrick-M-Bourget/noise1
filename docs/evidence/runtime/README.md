@@ -4,7 +4,7 @@
 
 ## Revisions
 
-- The [merged detector and FFT pin](pin-signals.json) is Plugkit `3b040b067f9c631020a5532464e84628303805bd` in noise1 `0c5d99ef087d8b660aa9a2d7a7165f213fdc77ae`. This is the pin committed by this PR.
+- The [merged detector and FFT pin](pin-signals.json) is Plugkit `3b040b067f9c631020a5532464e84628303805bd` in noise1 `0c5d99ef087d8b660aa9a2d7a7165f213fdc77ae`. This is the measured baseline. During the runs noise1 PR #10 advanced main to Plugkit `ab47ac8ce6168d48f9f5ef8040bbd613f111c0ac`, a descendant of #548. We retained that newer pin. The intervening DSP change is confined to FeedbackLoop.h. The measurements below predate the display changes.
 - Both timed builds use noise1 `fcfa7a77fd69ccca926ebccc33217c9ed3b18d30`, which adds diagnostics to the test executable. [Pinned timing build](pin-timing.json) uses the merged dependency. [Candidate](candidate.json) uses [Plugkit #552](https://github.com/Patrick-M-Bourget/plugkit/pull/552) at `03d16744c689d22a3076431391f308ea2518b428` via a source override. Its measurement checkout has only a provisional plugkit.conf edit so the manifest checks the actual revision. Integration requires a reviewed main pin after merge.
 - Both builds are Universal macOS Release, AppleClang, LTO and strip off. The benchmark calls the JUCE processors directly. A single editor is visible on the first processor in open runs. Other applications remained active. Load and processor scheduling vary over time. Runs were sequential, candidate aggregate first, pinned aggregate second, candidate single-instance sweep third, pinned sweep last. There is no real-time priority request.
 
