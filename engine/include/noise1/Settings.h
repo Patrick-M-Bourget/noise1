@@ -19,21 +19,56 @@ namespace parameterRanges
 inline constexpr ParameterRange outputGain { -24.0, 24.0 };
 } // namespace parameterRanges
 
-struct Settings
-{
-    // The level the output is moved by, in dB (parameterRanges::outputGain).
-    double outputGainDb = 0.0;
-    // Global Bypass, or the host's bypass: the input plays as it is, Output Gain gliding back to 0 dB.
-    bool globalBypass = false;
+enum class Quality { live, monitor, studio };
+enum class HumMode { off, fixed, gated, adaptive };
+enum class Algorithm { wiener, subtraction };
 
 #if defined(__GNUC__)
     #pragma GCC diagnostic push
     #pragma GCC diagnostic ignored "-Wfloat-equal" // exactly equal: settings that changed nothing are skipped
 #endif
+struct Hum
+{
+    HumMode mode = HumMode::off;
+    double frequencyHz = 60;
+    int harmonics = 8;
+    double depthDb = 24, q = 12, gateFloorDb = -60, hysteresisDb = 3;
+    bool operator== (const Hum&) const = default;
+};
+
+struct Denoise
+{
+    bool enabled = false;
+    Algorithm algorithm = Algorithm::wiener;
+    double amount = 0.5, sensitivityDb = 0, floorDb = 12;
+    bool operator== (const Denoise&) const = default;
+};
+
+struct Expand
+{
+    bool enabled = false;
+    double thresholdDb = -55, rangeDb = 12, ratio = 2;
+    double attackMs = 2, holdMs = 40, releaseMs = 180, hysteresisDb = 3;
+    bool operator== (const Expand&) const = default;
+};
+
+struct Settings
+{
+    // The level the output is moved by, in dB (parameterRanges::outputGain).
+    double outputGainDb = 0.0;
+    // Global Bypass fades to aligned input. Mix and Amount are fractions.
+    bool globalBypass = false;
+    Quality quality = Quality::live;
+    Hum hum {};
+    Denoise denoise {};
+    Expand expand {};
+    double mix = 1;
+
     bool operator== (const Settings&) const = default;
+};
+
 #if defined(__GNUC__)
     #pragma GCC diagnostic pop
 #endif
-};
 
 } // namespace noise1
