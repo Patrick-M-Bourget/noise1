@@ -1,3 +1,4 @@
+#include "Body.h"
 #include "Parameters.h"
 #include "PluginEditor.h"
 #include "TemporaryProcessor.h"
@@ -67,6 +68,7 @@ TEST_CASE ("The header ends with Global Bypass, fixed in both states")
     host.set (noise1::parameters::globalBypassId, 1.0f);
     host.settleUntil ([&] { return bypass.isBypassed(); });
     CHECK (bypass.button().getToggleState());
+    CHECK (host.showing<noise1::Body>().statusText().isEmpty());
     CHECK (bypass.getWidth() == bypass.buttonSize);
     CHECK (bypass.getRight() == right);
 }
