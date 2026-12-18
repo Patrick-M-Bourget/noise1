@@ -1,0 +1,6 @@
+/build*/
+/.deps*/
+/.cache/
+/dist/
+.DS_Store
+__pycache__/

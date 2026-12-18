@@ -1,0 +1,145 @@
+# Started from plugkit's new-plugin template (comp1's .github/workflows/ci.yml at 1b33045, less its CPU budget step).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  # Every pull request, whatever its base branch, but not while it is a draft: CI runs when it is marked ready.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Each step runs one stage of plugkit's check harness (plugkit's README.md, "A plugin's CI"), at the tag
+# plugkit.conf pins, so a local run of the harness checks what CI checks. The job names are the ones
+# plugkit's merge-on-green.sh waits for.
+jobs:
+  build:
+    # Draft pull requests skip CI, as in eq1: GitHub's free plan runs only a few macOS jobs at once for the whole
+    # account, so a draft's run made every ready pull request queue behind it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Universal
+            os: macos-latest
+          - name: Windows x64
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.deps
+      GH_TOKEN: ${{ github.token }}
+      # sccache caches compiled objects in the GitHub Actions cache, so unchanged JUCE modules and sources aren't
+      # compiled again. Universal macOS objects (two -arch flags) are cached too.
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_CACHE_MULTIARCH: "1"
+      CMAKE_C_COMPILER_LAUNCHER: sccache
+      CMAKE_CXX_COMPILER_LAUNCHER: sccache
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Ninja
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      # Puts cl and Visual Studio's Ninja on the PATH, so the harness builds with Ninja.
+      - name: MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1.13.0
+        with:
+          arch: x64
+
+      - name: Install sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Cache dependencies and validators
+        uses: actions/cache@v5
+        with:
+          path: .deps
+          # A restored folder built with another CMake generator is rebuilt by the harness's build stage.
+          key: deps-v1-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**', 'plugkit.conf') }}
+          # A miss starts from the last saved dependencies (and the juceaide built in them), not from nothing.
+          restore-keys: deps-v1-${{ runner.os }}-
+
+      # plugkit is private, so every git fetch of it (the harness here, FetchContent in Build) signs in with
+      # PLUGKIT_READ_TOKEN, a read-only token for plugkit alone saved as this repo's Actions secret. Git reads the
+      # rewrite from the environment, so nothing is written to the runner's git config.
+      # With no secret set, nothing changes and plugkit is fetched without signing in, as while it was public.
+      - name: Sign in to plugkit
+        env:
+          PLUGKIT_READ_TOKEN: ${{ secrets.PLUGKIT_READ_TOKEN }}
+        run: |
+          if [ -n "$PLUGKIT_READ_TOKEN" ]; then
+              echo "::add-mask::$PLUGKIT_READ_TOKEN"
+              {
+                  echo "GIT_CONFIG_COUNT=1"
+                  echo "GIT_CONFIG_KEY_0=url.https://x-access-token:$PLUGKIT_READ_TOKEN@github.com/Patrick-M-Bourget/plugkit.insteadOf"
+                  echo "GIT_CONFIG_VALUE_0=https://github.com/Patrick-M-Bourget/plugkit"
+              } >> "$GITHUB_ENV"
+          fi
+
+      # The harness has to be here before anything is configured: Doc references runs before Build.
+      # A job's env can't read the runner context, so the later steps find the checkout through GITHUB_ENV, as a
+      # path Git Bash runs scripts from on Windows too.
+      # The pin is a release tag, or a full commit hash until a release has what the plugin needs; git clone --branch
+      # takes no hash, so a hash is fetched by itself.
+      - name: plugkit at the pinned tag
+        run: |
+          PLUGKIT=$(cygpath -u "$RUNNER_TEMP" 2> /dev/null || echo "$RUNNER_TEMP")/plugkit
+          echo "PLUGKIT=$PLUGKIT" >> "$GITHUB_ENV"
+          pin=$(sed -n 's/^PLUGKIT_TAG=//p' plugkit.conf)
+          url=https://github.com/Patrick-M-Bourget/plugkit.git
+          if [[ $pin =~ ^[0-9a-f]{40}$ ]]; then
+              git init --quiet "$PLUGKIT"
+              git -C "$PLUGKIT" fetch --quiet --depth 1 "$url" "$pin"
+              git -C "$PLUGKIT" checkout --quiet FETCH_HEAD
+          else
+              git clone --quiet --depth 1 --branch "$pin" "$url" "$PLUGKIT"
+          fi
+
+      - name: Doc references
+        run: '"$PLUGKIT/scripts/check.sh" docs'
+
+      - name: Build
+        run: '"$PLUGKIT/scripts/check.sh" build'
+
+      # Time limits of about twice a normal run, so a step that slows down fails and names itself. Build has none:
+      # a cold compiler cache varies too much.
+      - name: Engine and Plugin Shell tests
+        timeout-minutes: 15
+        run: '"$PLUGKIT/scripts/check.sh" test'
+
+      # ThreadSanitizer and plugin validation are the slowest macOS steps, and macOS runners are the scarce ones, so a
+      # pull request leaves them out (as eq1 does) and they run on main after the merge. Windows still validates on
+      # pull requests: its runners don't queue.
+      - name: Engine tests under ThreadSanitizer
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        timeout-minutes: 25
+        run: '"$PLUGKIT/scripts/check.sh" tsan'
+
+      - name: Validate plugins (pluginval, auval, clap-validator, mono and stereo layouts, AAX and Standalone built)
+        if: runner.os == 'Windows' || github.event_name == 'push'
+        timeout-minutes: 8
+        run: '"$PLUGKIT/scripts/check.sh" validate'
+
+      - name: Compiler cache statistics
+        if: always()
+        run: sccache --show-stats
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: noise1-${{ runner.os }}
+          path: |
+            build/plugin/noise1_artefacts/Release/VST3
+            build/plugin/noise1_artefacts/Release/AU
+            build/plugin/noise1_artefacts/Release/AAX
+            build/plugin/noise1_artefacts/Release/CLAP
+            build/plugin/noise1_artefacts/Release/Standalone
