@@ -9,3 +9,4 @@
 - Body uses the shared NoiseView, PeakMeter, ControlSlab and editor tick. Use the accepted bins for Profile and a separate post-hum tap for Capture. Never read live Engine buffers on the message thread. Render the two reference states with the hidden screens tests.
 - Check with plugkit's harness from this folder: `<plugkit>/scripts/check.sh build`, then `test`, `validate`, `docs` and `design`.
 - Keep this file current: a PR that changes what it describes (layout, parameters, views, plugkit pieces used, build steps) updates it in the same PR.
+- Keep the offline measurement executable and generated gain taps in tests/evidence separate from shipping targets. Run the synthetic evidence tests on both CI platforms. Never commit private recordings or learned profiles.

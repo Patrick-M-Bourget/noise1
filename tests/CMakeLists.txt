@@ -41,6 +41,7 @@ endif()
 if(NOISE1_BUILD_PLUGIN)
     # Host-level checks drive the Plugin Shell the way a host does. One source per line, as above.
     add_executable(noise1_plugin_tests
+        evidence/Cost.cpp
         plugin/DefaultSignalTest.cpp
         plugin/EditorTest.cpp
         plugin/RoutingTest.cpp
@@ -86,3 +87,6 @@ if(NOISE1_BUILD_PLUGIN)
         target_link_libraries(noise1_sidechain_routing_check PRIVATE "-framework CoreAudioKit")
     endif()
 endif()
+
+# Instrument only the offline probe. The reference links the shipping Engine.
+include(evidence/Probe.cmake)
