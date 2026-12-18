@@ -3,7 +3,7 @@
 #include "PluginProcessor.h"
 #include "plugkit/ui/EditorShell.h"
 #include "plugkit/ui/PluginFooter.h"
-#include "plugkit/ui/staple/controls/SegmentedSwitch.h"
+#include "plugkit/ui/FooterSelector.h"
 #include "plugkit/ui/FooterReadout.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -20,8 +20,10 @@ public:
 
 private:
     PluginProcessor& owner;
-    juce::Label caption, latency;
-    staple::SegmentedSwitch quality;
+    juce::Label latency;
+    // Provide the selector's choice names only. Quality lives in session state, outside host automation.
+    juce::AudioParameterChoice qualityNames { juce::ParameterID { "quality", 1 }, "Quality", { "Live", "Monitor", "Studio" }, 0 };
+    plugkit::ui::FooterSelector quality;
     plugkit::ui::FooterReadout mix { "Mix", "Mix", "Dry and processed balance" };
     std::unique_ptr<juce::SliderParameterAttachment> attachment;
 };

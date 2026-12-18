@@ -5,6 +5,8 @@
 #include "plugkit/ui/ValueText.h"
 #include "plugkit/ui/staple/Fonts.h"
 
+#include "plugkit/ui/staple/Help.h"
+
 #include <limits>
 
 namespace noise1
@@ -23,27 +25,32 @@ plugkit::ui::PluginFooter::Config footerConfig (PluginProcessor& p)
     config.outputSilentDb = -std::numeric_limits<double>::infinity();
     return config;
 }
+
+staple::ChoiceChip::Config qualityConfig (PluginProcessor& p)
+{
+    staple::ChoiceChip::Config config;
+    config.shown = [&p] { return int (p.requestedQuality()); };
+    config.choose = [&p] (int i) {
+        if (p.requestedQuality() == Quality (i))
+            return;
+        auto& history = p.session().editHistory();
+        history.beginTransaction();
+        p.requestQuality (Quality (i));
+        history.endTransaction();
+    };
+    return config;
+}
 } // namespace
 
 Footer::Footer (PluginProcessor& p)
     : PluginFooter (p, p.parameterState(), p.session(), footerConfig (p)), owner (p),
-      quality ("Quality", { "Live", "Monitor", "Studio" }, [&p] (int i) {
-          auto& history = p.session().editHistory();
-          history.beginTransaction();
-          p.requestQuality (Quality (i));
-          history.endTransaction();
-      })
+      quality (qualityNames, p.session().editHistory(), "Quality", qualityConfig (p))
 {
-    for (auto* label : { &caption, &latency })
-    {
-        label->setFont (staple::labelFont());
-        label->setColour (juce::Label::textColourId, staple::tokens::colour::text2);
-    }
-    caption.setText ("Quality", juce::dontSendNotification);
+    latency.setFont (staple::labelFont());
+    latency.setColour (juce::Label::textColourId, staple::tokens::colour::text2);
     latency.setTitle ("Prepared latency");
-    quality.setRefined (true);
-    addLeft (caption, [] { return 50; });
-    addLeft (quality, [this] { return quality.idealWidth(); });
+    staple::setHelp (quality.chip(), "Live has no delay. Monitor and Studio enable Learn. Changes apply when the host prepares audio.", "Quality");
+    addLeft (quality);
     addLeft (latency, [] { return 245; });
     mix.makeDraggable ("Mix", "Drag or use arrows to balance dry and processed sound. Double-click for 100%.");
     attachment = std::make_unique<juce::SliderParameterAttachment> (*p.parameterState().getParameter ("mix"), mix.setting());
@@ -54,9 +61,8 @@ Footer::Footer (PluginProcessor& p)
 bool Footer::tickItems (const Reading&)
 {
     using namespace plugkit::ui;
-    quality.setChosen (int (owner.requestedQuality()));
     const auto active = owner.preparedQuality();
-    const juce::StringArray names { "Live", "Monitor", "Studio" };
+    const auto& names = qualityNames.choices;
     auto text = owner.preparedRate() > 0 ? valueText::time (1000.0 * owner.getLatencySamples() / owner.preparedRate(), { 1, 1 })
                                            : juce::String ("Awaiting prepare");
     if (owner.qualityPending())

@@ -10,7 +10,7 @@ The [noise1 plan](https://github.com/Patrick-M-Bourget/plugkit/issues/523) track
 
 ### Using the editor
 
-1. Select Live for Hum and Expand with zero delay. Choose Monitor or Studio to enable Learn and Denoise. The footer shows prepared latency. A pending selection takes effect when the host next prepares the processor.
+1. Open **Quality** in the footer or use the Up and Down keys while it has focus. Select Live for Hum and Expand with zero delay. Choose Monitor or Studio to enable Learn and Denoise. The footer shows prepared latency. A pending selection takes effect when the host next prepares the processor.
 2. Set Hum first. With Frequency focused, press 5 for 50 Hz or 6 for 60 Hz. Static uses fixed notches, Gated switches individual notches and Adaptive tracks a drifting fundamental. The amber markers follow the running bank. Only Adaptive supplies confidence. Hum bank edits such as Frequency, Depth, Harmonics and Q wait for the next prepare. Power and mode changes can crossfade during playback.
 3. Play three seconds of noise alone and press Learn. The teal Capture trace previews the post-hum signal. Cancel or a failed recording retains the previous measurement. A successful capture replaces it. Clear removes the saved profile. Changes to channel count, sample rate or window can make a profile incompatible. If Hum changes, relearn.
 4. Enable Denoise and choose Wiener or Subtraction. Amount blends the stage result. Expand reduces low-level passages. Advanced reveals Q and detector settings as well as Attack, Hold, Release and Hysteresis.

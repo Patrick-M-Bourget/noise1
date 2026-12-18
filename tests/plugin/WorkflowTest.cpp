@@ -121,7 +121,11 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     auto& live = host.showing<staple::PillButton> ("Learn");
     CHECK_FALSE (live.isEnabled());
     CHECK (live.getDescription().contains ("Monitor"));
-    key (host, host.showing<juce::Button> ("Monitor"));
+    auto& quality = host.showing<staple::ChoiceChip> ("Quality");
+    quality.grabKeyboardFocus();
+    REQUIRE (host.settleUntil ([&] { return quality.hasKeyboardFocus (false); }));
+    REQUIRE (host.press (juce::KeyPress (juce::KeyPress::downKey)));
+    CHECK (quality.getButtonText() == "Monitor");
     REQUIRE (p.qualityPending());
     p.session().editHistory().undo();
     CHECK (p.requestedQuality() == Quality::live);
