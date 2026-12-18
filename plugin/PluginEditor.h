@@ -21,8 +21,6 @@ public:
 private:
     PluginProcessor& owner;
     juce::Label latency;
-    // Provide the selector's choice names only. Quality lives in session state, outside host automation.
-    juce::AudioParameterChoice qualityNames { juce::ParameterID { "quality", 1 }, "Quality", { "Live", "Monitor", "Studio" }, 0 };
     plugkit::ui::FooterSelector quality;
     plugkit::ui::FooterReadout mix { "Mix", "Mix", "Dry and processed balance" };
     std::unique_ptr<juce::SliderParameterAttachment> attachment;

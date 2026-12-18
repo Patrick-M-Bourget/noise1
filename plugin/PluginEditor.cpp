@@ -26,25 +26,19 @@ plugkit::ui::PluginFooter::Config footerConfig (PluginProcessor& p)
     return config;
 }
 
-staple::ChoiceChip::Config qualityConfig (PluginProcessor& p)
-{
-    staple::ChoiceChip::Config config;
-    config.shown = [&p] { return int (p.requestedQuality()); };
-    config.choose = [&p] (int i) {
-        if (p.requestedQuality() == Quality (i))
-            return;
-        auto& history = p.session().editHistory();
-        history.beginTransaction();
-        p.requestQuality (Quality (i));
-        history.endTransaction();
-    };
-    return config;
-}
+const juce::StringArray qualityNames { "Live", "Monitor", "Studio" };
 } // namespace
 
 Footer::Footer (PluginProcessor& p)
     : PluginFooter (p, p.parameterState(), p.session(), footerConfig (p)), owner (p),
-      quality (qualityNames, p.session().editHistory(), "Quality", qualityConfig (p))
+      quality ("Quality", qualityNames, [&p] { return int (p.requestedQuality()); }, [&p] (int i) {
+          if (p.requestedQuality() == Quality (i))
+              return;
+          auto& history = p.session().editHistory();
+          history.beginTransaction();
+          p.requestQuality (Quality (i));
+          history.endTransaction();
+      }, &p.session().editHistory())
 {
     latency.setFont (staple::labelFont());
     latency.setColour (juce::Label::textColourId, staple::tokens::colour::text2);
@@ -62,11 +56,10 @@ bool Footer::tickItems (const Reading&)
 {
     using namespace plugkit::ui;
     const auto active = owner.preparedQuality();
-    const auto& names = qualityNames.choices;
     auto text = owner.preparedRate() > 0 ? valueText::time (1000.0 * owner.getLatencySamples() / owner.preparedRate(), { 1, 1 })
                                            : juce::String ("Awaiting prepare");
     if (owner.qualityPending())
-        text = names[int (active)] + " " + text + "  /  " + names[int (owner.requestedQuality())] + " pending";
+        text = qualityNames[int (active)] + " " + text + "  /  " + qualityNames[int (owner.requestedQuality())] + " pending";
     latency.setText (text, juce::dontSendNotification);
     mix.setButtonText ("Mix    " + valueText::percent (owner.heldSettings().mix * 100));
     mix.setNotApplied (owner.listeningRemoved() || owner.heldSettings().globalBypass);
