@@ -7,7 +7,6 @@
 
 #include "plugkit/ui/staple/Help.h"
 
-#include <limits>
 
 namespace noise1
 {
@@ -16,14 +15,7 @@ namespace
 {
 plugkit::ui::PluginFooter::Config footerConfig (PluginProcessor& p)
 {
-    plugkit::ui::PluginFooter::Config config;
-    config.outputGainId = parameters::outputGainId;
-    config.read = [&p] {
-        const auto settings = p.heldSettings();
-        return plugkit::ui::PluginFooter::Reading { settings.outputGainDb, settings.globalBypass };
-    };
-    config.outputSilentDb = -std::numeric_limits<double>::infinity();
-    return config;
+    return plugkit::ui::PluginFooter::Config::gainOnly (p.parameterState(), parameters::outputGainId, parameters::globalBypassId);
 }
 
 const juce::StringArray qualityNames { "Live", "Monitor", "Studio" };
