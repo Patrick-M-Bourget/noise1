@@ -141,11 +141,11 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     for (auto title : { "Hum", "Denoise", "Expand" })
         key (host, host.showing<staple::IconButton> (title));
     key (host, host.showing<juce::Button> ("Adaptive"));
-    key (host, host.showing<juce::Button> ("Subtraction"));
+    CHECK_FALSE (host.showing<juce::Button> ("Subtraction").isEnabled());
     const auto s = p.heldSettings();
     CHECK (s.hum.mode == HumMode::adaptive);
     CHECK (s.denoise.enabled);
-    CHECK (s.denoise.algorithm == Algorithm::subtraction);
+    CHECK_FALSE (host.showing<staple::Knob> ("Amount").isEnabled());
     CHECK (s.expand.enabled);
     Stream stream;
     stream.play (p, 40000);
@@ -175,7 +175,18 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     stream.play (p, 144000);
     host.settle (180);
     REQUIRE (host.showing<NoiseView>().hasOverlay());
+    stream.play (p, 4096);
+    auto& amount = host.showing<staple::Knob> ("Amount");
+    REQUIRE (host.settleUntil ([&] { return amount.isEnabled(); }));
+    key (host, host.showing<juce::Button> ("Subtraction"));
+    CHECK (p.heldSettings().denoise.algorithm == Algorithm::subtraction);
+    auto& denoise = host.showing<staple::IconButton> ("Denoise");
+    key (host, denoise);
+    CHECK_FALSE (amount.isEnabled());
+    key (host, denoise);
+    CHECK (amount.isEnabled());
     key (host, host.showing<staple::PillButton> ("Clear"));
+    CHECK_FALSE (amount.isEnabled());
     CHECK_FALSE (host.showing<NoiseView>().hasOverlay());
     p.session().editHistory().undo();
     REQUIRE (p.display().profile);
@@ -208,6 +219,43 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     key (host, host.showing<FooterAdvanced>());
     for (auto name : { "Attack", "Hold", "Release", "Hysteresis", "Q", "Gate floor", "Hum hysteresis" })
         CHECK (host.showing<staple::Knob> (name).getWidth() > 0);
+}
+
+TEST_CASE ("Local power disables matching knobs, preserves values and respects Hum mode")
+{
+    Host host;
+    key (host, host.showing<FooterAdvanced>());
+    auto& frequency = host.showing<staple::Knob> ("Frequency");
+    auto& attack = host.showing<staple::Knob> ("Attack");
+    auto& floor = host.showing<staple::Knob> ("Gate floor");
+    auto& margin = host.showing<staple::Knob> ("Hum hysteresis");
+    auto& hum = host.showing<staple::IconButton> ("Hum");
+    CHECK_FALSE (frequency.isEnabled());
+    CHECK_FALSE (attack.isEnabled());
+    CHECK_FALSE (frequency.commitTypedText ("50"));
+    key (host, hum);
+    CHECK (frequency.isEnabled());
+    CHECK_FALSE (floor.isEnabled());
+    CHECK_FALSE (margin.isEnabled());
+    key (host, host.showing<juce::Button> ("Gated"));
+    CHECK (floor.isEnabled());
+    CHECK (margin.isEnabled());
+    key (host, hum);
+    CHECK_FALSE (floor.isEnabled());
+    CHECK_FALSE (margin.isEnabled());
+    host.set ("hum_frequency", 50.0f);
+    key (host, host.showing<staple::IconButton> ("Expand"));
+    CHECK (attack.isEnabled());
+    CHECK_FALSE (frequency.isEnabled());
+    key (host, hum);
+    CHECK (frequency.getValue() == 50.0);
+    CHECK (floor.isEnabled());
+    key (host, host.showing<juce::Button> ("Adaptive"));
+    CHECK_FALSE (floor.isEnabled());
+    CHECK (margin.isEnabled());
+    key (host, host.showing<staple::IconButton> ("Denoise"));
+    CHECK_FALSE (host.showing<staple::Knob> ("Amount").isEnabled());
+    CHECK (host.showing<staple::ChoiceChip> ("Quality").isEnabled());
 }
 
 TEST_CASE ("Profile workflow keeps controls inside the editor at every offered scale")
@@ -305,14 +353,18 @@ TEST_CASE ("Profile workflow handles concurrent display, recording and clear wit
     p.requestQuality (Quality::monitor);
     p.prepareToPlay (48000, 256);
     REQUIRE (p.learn());
-    std::atomic<bool> started { false }, done { false };
+    std::atomic<bool> started { false }, restarted { false }, done { false };
     std::size_t allocations = 0;
     std::thread render ([&] {
         juce::AudioBuffer<float> data (2, 256);
         juce::MidiBuffer midi;
-        started = true;
         for (int i = 0; i < 1800; ++i)
         {
+            // Let the display thread clear and restart capture before rendering can finish,
+            // even if the scheduler gives this thread the entire first time slice.
+            if (i == 1) started = true;
+            if (i == 900)
+                while (! restarted) std::this_thread::yield();
             data.clear();
             data.setSample (0, 0, 0.125f);
             plugkit::test::AllocationGuard guard;
@@ -329,12 +381,16 @@ TEST_CASE ("Profile workflow handles concurrent display, recording and clear wit
         auto frame = p.display();
         valid &= frame.capture.receivedSamples <= frame.capture.requiredSamples;
         if (++reads == 5) p.clear();
-        if (reads == 10) p.learn();
+        if (reads == 10)
+        {
+            p.learn();
+            restarted = true;
+        }
         std::this_thread::yield();
     }
     render.join();
     CHECK (valid);
-    CHECK (reads > 0);
+    CHECK (reads >= 10);
     CHECK (allocations == 0);
     p.clear();
     CHECK_FALSE (p.display().profile);

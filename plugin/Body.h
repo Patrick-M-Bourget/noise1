@@ -23,7 +23,7 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     int height (int available) const { return advanced.isOpen() ? (available < 500 ? 280 : 326) : 218; }
-    void update (bool pending);
+    void update (const PluginProcessor::Display&);
     std::function<void()> relayout;
 
 private:
@@ -34,7 +34,8 @@ private:
     std::array<std::unique_ptr<staple::IconButton>, 3> power;
     std::array<std::unique_ptr<juce::ButtonParameterAttachment>, 3> switches;
     std::vector<std::unique_ptr<staple::LabelledKnob>> knobs;
-    bool waiting = false;
+    void refreshAvailability();
+    bool waiting = false, profileActive = false;
 };
 
 class Body final : public juce::Component, private plugkit::ui::EditorTick::Client,

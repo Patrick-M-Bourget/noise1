@@ -70,13 +70,16 @@ Controls::Controls (PluginProcessor& p)
     add ("expand_hold", "Time to remain open before release.", ms);
     add ("expand_release", "Time to return to expansion.", ms);
     add ("expand_hysteresis", "Difference between opening and closing thresholds.", tenths);
+    // Wait for the editor to adopt the controls before the first refresh.
+    for (auto& button : power)
+        button->onStateChange = [this] { refreshAvailability(); };
 }
 
 bool Controls::keyPressed (const KeyPress& key)
 {
     const int code = key.getKeyCode();
     if ((code != '5' && code != '6') || key.getModifiers().isAnyModifierKeyDown()
-        || ! knobs.front()->knob().hasKeyboardFocus (false))
+        || ! knobs.front()->isEnabled() || ! knobs.front()->knob().hasKeyboardFocus (false))
         return false;
     frequency.beginChangeGesture();
     frequency.setValueNotifyingHost (frequency.convertTo0to1 (code == '5' ? 50.f : 60.f));
@@ -84,15 +87,39 @@ bool Controls::keyPressed (const KeyPress& key)
     return true;
 }
 
-void Controls::update (bool pending)
+void Controls::update (const PluginProcessor::Display& state)
 {
+    const bool pending = state.pending;
+    // A stale Hum fingerprint calls for a new measurement, but the old one
+    // can still be processing. Follow the prepared engine until it changes.
+    profileActive = state.activated && (state.status == ProfileStatus::ready || state.status == ProfileStatus::staleHum);
     if (waiting != pending)
     {
         waiting = pending;
         repaint();
     }
-    knobs[10]->setEnabled (mode.chosen() == 1);
-    knobs[11]->setEnabled (mode.chosen() != 0);
+    refreshAvailability();
+}
+
+void Controls::refreshAvailability()
+{
+    const bool hum = power[0]->getToggleState();
+    const bool denoise = power[1]->getToggleState() && profileActive;
+    const bool expand = power[2]->getToggleState();
+    mode.setEnabled (hum);
+    algorithm.setEnabled (denoise);
+    // Match the three main columns and the Hum and Expand groups in Advanced.
+    for (size_t i = 0; i < 3; ++i)
+    {
+        knobs[i]->setEnabled (hum);
+        knobs[i + 3]->setEnabled (denoise);
+        knobs[i + 6]->setEnabled (expand);
+    }
+    knobs[9]->setEnabled (hum);
+    knobs[10]->setEnabled (hum && mode.chosen() == 1);
+    knobs[11]->setEnabled (hum && mode.chosen() != 0);
+    for (size_t i = 12; i < knobs.size(); ++i)
+        knobs[i]->setEnabled (expand);
 }
 
 void Controls::resized()
@@ -194,6 +221,7 @@ String Body::statusText() const
 {
     if (capturing()) return "Learning noise";
     if (state.bypassed || owner.heldSettings().globalBypass) return {};
+    if (owner.qualityPending()) return "Quality pending";
     if (owner.preparedQuality() == Quality::live) return "Learn needs Monitor or Studio";
     if (state.pending) return "Prepare to apply Hum";
     if (state.rejected) return "Try Learn again";
@@ -251,11 +279,12 @@ void Body::tick (double seconds)
     view.setHum (h.frequencyHz, h.mode == HumMode::off || h.depthDb <= 0 ? 0 : h.harmonics, state.confidence);
     const bool bypass = owner.heldSettings().globalBypass || state.bypassed;
     const bool live = owner.preparedQuality() == Quality::live;
-    learn.setEnabled (capturing() || (! live && ! bypass && ! state.pending));
+    learn.setEnabled (capturing() || (! live && ! bypass && ! state.pending && ! owner.qualityPending()));
     const String name = capturing() ? "Cancel" : "Learn";
     learn.setTitle (name);
     learn.setButtonText (name);
     staple::setHelp (learn, capturing() ? "Cancel and retain the previous measurement."
+                                      : owner.qualityPending() ? "Wait for the host to prepare the selected quality."
                                       : live ? "Choose Monitor or Studio and prepare before learning."
                                              : "Capture three seconds of noise alone. Success replaces the previous profile.");
     learn.setDescription (capturing() ? statusText() + " " + valueText::percent (progress() * 100) : statusText());
@@ -273,7 +302,7 @@ void Body::tick (double seconds)
     listen.setToggleState (owner.listeningRemoved(), dontSendNotification);
     outputLabel.setText (listen.getToggleState() ? "Removed" : "Out");
     output->setTitle (listen.getToggleState() ? "Removed dBFS" : "Output dBFS");
-    controls.update (state.pending);
+    controls.update (state);
     if (wasCapturing != capturing() || oldChannels != state.channels)
         resized();
     repaint();
