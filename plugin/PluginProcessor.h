@@ -4,6 +4,7 @@
 #include "noise1/Engine.h"
 #include "plugkit/ui/LatencyReporter.h"
 #include "plugkit/ui/Session.h"
+#include "plugkit/ui/staple/Tokens.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -102,7 +103,8 @@ public:
     // inactive side and the settings in user presets.
     static constexpr int stateVersion = 4;
     // The window's logical size (as at 100% UI Scale), and its limits: at the minimum the header's groups fit.
-    static constexpr plugkit::ui::Session::Window window { { 1200, 760 }, { 960, 600 }, { 2560, 1600 } };
+    static constexpr plugkit::ui::Session::Window window { { staple::tokens::layout::editorLargeWidth, staple::tokens::layout::editorLargeHeight },
+                                                       { 960, 600 }, { 2560, 1600 } };
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
