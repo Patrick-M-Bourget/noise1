@@ -38,6 +38,8 @@ Controls::Controls (PluginProcessor& p)
     }
     staple::setHelp (mode, "Static uses fixed notches. Gated checks each harmonic. Adaptive tracks drifting hum.");
     staple::setHelp (algorithm, "Choose Wiener filtering or spectral subtraction for a learned profile.");
+    advanced.setTitle ("Advanced controls for Hum and Expand");
+    staple::setHelp (advanced, "Show or hide Hum filter settings and Expand timing and hysteresis.", "Advanced");
     addAndMakeVisible (advanced);
     advanced.onToggle = [this] (bool) { if (relayout) relayout(); };
 
@@ -126,7 +128,17 @@ void Controls::resized()
 {
     const bool tight = getHeight() == 280;
     slab.setBounds (getLocalBounds());
-    slab.setDividers ({ { 360, 35, 1, getHeight() - 63 }, { 720, 35, 1, tight ? 143 : 155 } });
+    // Advanced has two owners. End the main dividers before its row
+    // so Expand timing cannot read as a second set of Denoise parameters.
+    const int split = tight ? 183 : 210;
+    const int end = advanced.isOpen() ? split - 10 : getHeight() - 28;
+    std::vector<Rectangle<int>> dividers { { 360, 35, 1, end - 35 }, { 720, 35, 1, end - 35 } };
+    if (advanced.isOpen())
+    {
+        dividers.emplace_back (24, split, getWidth() - 48, 1);
+        dividers.emplace_back (470, split + 10, 1, getHeight() - split - 26);
+    }
+    slab.setDividers (std::move (dividers));
     for (int i = 0; i < 3; ++i)
         power[size_t (i)]->setBounds (12 + i * 360, 32, 30, 30);
     mode.setBounds (344 - mode.idealWidth(), 34, mode.idealWidth(), 26);
@@ -138,9 +150,9 @@ void Controls::resized()
         const bool extra = i >= 9;
         k.setVisible (! extra || advanced.isOpen());
         const int centre = ! extra ? 70 + 360 * (i / 3) + 110 * (i % 3)
-                                   : i < 12 ? 65 + 115 * (i - 9) : 460 + 168 * (i - 12);
-        const int face = extra ? (tight ? 211 : 248) : (tight ? 119 : 133);
-        const int label = extra ? (tight ? 250 : 290) : (tight ? 163 : 185);
+                                   : i < 12 ? 140 + 120 * (i - 9) : 625 + 120 * (i - 12);
+        const int face = extra ? (tight ? 218 : 251) : (tight ? 119 : 133);
+        const int label = extra ? (tight ? 253 : 290) : (tight ? 163 : 185);
         k.alignInColumn ({ centre - 55, 0, 110, getHeight() }, face, label);
     }
 }
@@ -151,6 +163,14 @@ void Controls::paintOverChildren (Graphics& g)
     g.setFont (staple::font (staple::tokens::size::fs5, staple::Weight::bold));
     for (int i = 0; i < 3; ++i)
         g.drawText (power[size_t (i)]->getTitle(), 46 + i * 360, 32, 96, 30, Justification::centredLeft);
+    if (advanced.isOpen())
+    {
+        const int y = (getHeight() == 280 ? 218 : 251) - 12;
+        g.setColour (text2);
+        g.setFont (staple::labelFont());
+        g.drawText ("HUM", 22, y, 60, 24, Justification::centred);
+        g.drawText ("EXPAND", 484, y, 76, 24, Justification::centred);
+    }
     if (waiting)
     {
         g.setFont (staple::labelFont());
