@@ -1,4 +1,5 @@
 #include "Body.h"
+#include "plugkit/ui/staple/Help.h"
 #include "plugkit/ui/UiScale.h"
 #include "PluginEditor.h"
 #include "TemporaryProcessor.h"
@@ -192,7 +193,10 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     REQUIRE (p.display().profile);
     p.session().editHistory().redo();
     CHECK_FALSE (p.display().profile);
-    key (host, host.showing<staple::PillButton> ("Listen Removed"));
+    auto& listen = host.showing<staple::PillButton> ("Listen Removed");
+    CHECK (staple::helpTextOf (listen).contains ("Mix is ignored"));
+    key (host, listen);
+    CHECK (staple::helpTextOf (listen).contains ("again"));
     CHECK (p.listeningRemoved());
     host.showing<PeakMeter> ("Removed dBFS");
     key (host, host.showing<juce::Button> ("Static"));
@@ -210,6 +214,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     stream.play (p, 512);
     host.settle (180);
     CHECK (p.display().pending);
+    CHECK (staple::helpTextOf (live).contains ("Hum"));
     CHECK (std::abs (host.showing<NoiseView>().fundamentalHz() - 60) < 0.01);
     p.prepareToPlay (48000, 512);
     stream.play (p, 512);
