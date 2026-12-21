@@ -37,9 +37,6 @@ public:
     juce::Component& body();
     Footer& footer() { return footerComponent; }
 
-protected:
-    void layOutBody (juce::Rectangle<int> area) override;
-
 private:
     PluginProcessor& owner;
     std::unique_ptr<Body> bodyComponent;
