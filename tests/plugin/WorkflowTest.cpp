@@ -241,7 +241,10 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
 TEST_CASE ("Local power disables matching knobs, preserves values and respects Hum mode")
 {
     Host host;
-    key (host, host.showing<FooterAdvanced>());
+    auto& advanced = host.showing<FooterAdvanced>();
+    CHECK (advanced.getTitle().contains ("Hum and Expand"));
+    CHECK (staple::helpTextOf (advanced).contains ("Expand"));
+    key (host, advanced);
     auto& frequency = host.showing<staple::Knob> ("Frequency");
     auto& attack = host.showing<staple::Knob> ("Attack");
     auto& floor = host.showing<staple::Knob> ("Gate floor");
@@ -290,6 +293,14 @@ TEST_CASE ("Profile workflow keeps controls inside the editor at every offered s
         host.settle();
         auto plot = host.inEditor (host.showing<NoiseView>());
         REQUIRE (plot.getHeight() >= 90);
+        const auto boundsOf = [&host] (const char* name) { return host.inEditor (host.showing<staple::Knob> (name)); };
+        // Leave a distinct gap for the Expand heading between the two groups.
+        const auto margin = boundsOf ("Hum hysteresis");
+        const auto attack = boundsOf ("Attack");
+        CHECK (attack.getCentreY() == margin.getCentreY());
+        CHECK (attack.getX() - margin.getRight() > margin.getWidth());
+        CHECK (attack.getY() > boundsOf ("Amount").getBottom());
+        CHECK (boundsOf ("Hysteresis").getX() > boundsOf ("Release").getRight());
         for (auto* dial : host.findAll<staple::Knob>())
         {
             if (! dial->isShowing()) continue;

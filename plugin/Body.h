@@ -13,8 +13,8 @@
 
 namespace noise1
 {
-// All three groups grow together when Advanced is open. Keep the centre
-// controls and their captions aligned at the reference size and below.
+// The main strip holds three stages. Advanced groups its controls by the
+// two stages with extra settings, Hum and Expand.
 class Controls final : public juce::Component
 {
 public:
