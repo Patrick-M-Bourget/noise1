@@ -4,6 +4,7 @@
 #include "plugkit/ui/FooterAdvanced.h"
 #include "plugkit/ui/NoiseView.h"
 #include "plugkit/ui/PeakMeter.h"
+#include "plugkit/ui/MeterLabel.h"
 #include "plugkit/ui/staple/controls/ControlSlab.h"
 #include "plugkit/ui/staple/controls/IconButton.h"
 #include "plugkit/ui/staple/controls/LabelledKnob.h"
@@ -56,6 +57,7 @@ private:
     PluginProcessor& owner;
     plugkit::ui::LevelHistory<Peaks> history;
     std::unique_ptr<plugkit::ui::PeakMeter> input, output;
+    plugkit::ui::MeterLabel inputLabel { "In" }, outputLabel { "Out" };
     plugkit::ui::NoiseView view;
     staple::PillButton learn { "Learn" }, clear { "Clear" }, listen { "Listen Removed" };
     Controls controls;
