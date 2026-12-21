@@ -62,9 +62,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     : EditorShell (p, p.session(), { "noise1", parameters::globalBypassId }), owner (p), bodyComponent (std::make_unique<Body> (p)), footerComponent (p)
 {
     bodyComponent->setName ("Body");
-    content().addAndMakeVisible (*bodyComponent);
-    bodyComponent->setExplicitFocusOrder (firstFocusOrder);
-    open (footerComponent);
+    open (*bodyComponent, footerComponent);
     // KeyboardControl adopts enabled controls during open. Apply Live and
     // profile restrictions after adoption so later enabling retains key access.
     bodyComponent->tick (0);
@@ -74,10 +72,5 @@ PluginEditor::PluginEditor (PluginProcessor& p)
 PluginEditor::~PluginEditor() { owner.setListenRemoved (false); }
 
 juce::Component& PluginEditor::body() { return *bodyComponent; }
-
-void PluginEditor::layOutBody (juce::Rectangle<int> area)
-{
-    bodyComponent->setBounds (area);
-}
 
 } // namespace noise1
