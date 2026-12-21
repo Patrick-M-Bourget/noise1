@@ -207,10 +207,18 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     CHECK_FALSE (p.display().profile);
     auto& listen = host.showing<staple::PillButton> ("Listen Removed");
     CHECK (staple::helpTextOf (listen).contains ("Mix is ignored"));
+    const auto listenBounds = listen.getBounds();
     key (host, listen);
+    CHECK (listen.getButtonText() == "Stop Listening");
+    CHECK (listen.getTitle() == "Stop Listening");
     CHECK (staple::helpTextOf (listen).contains ("again"));
     CHECK (p.listeningRemoved());
     host.showing<PeakMeter> ("Removed dBFS");
+    key (host, listen);
+    CHECK_FALSE (p.listeningRemoved());
+    CHECK (listen.getButtonText() == "Listen Removed");
+    CHECK (listen.getBounds() == listenBounds);
+    host.showing<PeakMeter> ("Output dBFS");
     key (host, host.showing<juce::Button> ("Static"));
     stream.play (p, 12000);
     host.settle (180);
