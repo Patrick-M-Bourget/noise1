@@ -331,8 +331,14 @@ void Body::tick (double seconds)
     clear.setVisible (! capturing());
     listen.setEnabled (! bypass);
     listen.setToggleState (owner.listeningRemoved(), dontSendNotification);
+    const auto action = listen.getToggleState() ? "Stop Listening" : "Listen Removed";
+    if (listen.getButtonText() != action)
+    {
+        listen.setButtonText (action);
+        listen.setTitle (action);
+    }
     staple::setHelp (listen, bypass ? "Turn off bypass to hear the removed signal."
-                             : listen.getToggleState() ? "Click again to hear normal output with Mix applied."
+                             : listen.getToggleState() ? "Hearing only what was removed. Mix is ignored. Click again for normal output."
                              : "Hear what processing removes, including Hum phase changes. Mix is ignored.");
     outputLabel.setText (listen.getToggleState() ? "Removed" : "Out");
     output->setTitle (listen.getToggleState() ? "Removed dBFS" : "Output dBFS");
@@ -360,7 +366,11 @@ void Body::resized()
     outputLabel.place (*output, meters);
     learn.setBounds (12, 5, learn.idealWidth(), 26);
     clear.setBounds (76, 5, clear.idealWidth(), 26);
-    listen.setBounds (w - 112 - listen.idealWidth(), 5, listen.idealWidth(), 26);
+    // Keep the target fixed when the action changes and when resizing during audition.
+    const auto font = staple::labelFont();
+    const auto listenWidth = listen.idealWidth() - staple::textWidth (font, listen.getButtonText())
+                             + std::max (staple::textWidth (font, "Listen Removed"), staple::textWidth (font, "Stop Listening"));
+    listen.setBounds (w - 112 - listenWidth, 5, listenWidth, 26);
 }
 
 void Body::paint (Graphics& g)
