@@ -219,10 +219,16 @@ double Body::progress() const
 String Body::statusText() const
 {
     if (capturing()) return "Learning noise";
-    if (state.bypassed || owner.heldSettings().globalBypass) return {};
-    if (owner.qualityPending()) return "Quality pending";
-    if (owner.preparedQuality() == Quality::live) return "Learn needs Monitor or Studio";
-    if (state.pending) return "Prepare to apply Hum";
+    const auto settings = owner.heldSettings();
+    if (state.bypassed || settings.globalBypass) return {};
+    if (owner.qualityPending()) return "Waiting for host to apply Quality";
+    if (state.pending) return "Waiting for host to apply Hum";
+    if (owner.preparedQuality() == Quality::live)
+    {
+        if (settings.denoise.enabled) return "Denoise needs Monitor or Studio";
+        if (settings.hum.mode != HumMode::off || settings.expand.enabled) return {};
+        return "Buzz? Try Hum. Hiss? Try Monitor.";
+    }
     if (state.rejected) return "Try Learn again";
     switch (state.capture.error)
     {
@@ -239,7 +245,7 @@ String Body::statusText() const
     {
         case ProfileStatus::ready:
             if (! state.activated) return "Profile pending";
-            if (! owner.heldSettings().denoise.enabled) return "Ready. Denoise off";
+            if (! settings.denoise.enabled) return "Profile ready. Turn on Denoise";
             return "Profile ready";
         case ProfileStatus::staleHum: return "Hum changed. Relearn";
         case ProfileStatus::wrongRate: return "Sample rate mismatch";
@@ -247,7 +253,7 @@ String Body::statusText() const
         case ProfileStatus::wrongWindow: return "Window mismatch";
         case ProfileStatus::invalid: return "Invalid profile";
         case ProfileStatus::empty:
-        case ProfileStatus::live: return "Learn 3 s of noise alone";
+        case ProfileStatus::live: return "Press Learn on 3 s of noise alone";
     }
     return {};
 }
@@ -285,12 +291,16 @@ void Body::tick (double seconds)
     staple::setHelp (learn, capturing() ? "Cancel and retain the previous measurement."
                                       : bypass ? "Turn off bypass to learn a noise profile."
                                       : owner.qualityPending() ? "Wait for the host to prepare the selected quality."
-                                      : live ? "Choose Monitor or Studio and prepare before learning."
                                       : state.pending ? "Wait for the host to apply the new Hum settings before learning."
+                                      : live ? "Choose Monitor or Studio in Quality to learn a noise profile."
                                              : "Capture three seconds of noise alone. Success replaces the previous profile.");
-    learn.setDescription (capturing() ? statusText() + " " + valueText::percent (progress() * 100) : statusText());
+    const auto status = statusText();
+    learn.setDescription (capturing() ? status + " " + valueText::percent (progress() * 100)
+                                    : live && ! bypass && ! owner.qualityPending() && ! state.pending
+                                          ? String ("Learn needs Monitor or Studio")
+                                          : status);
     juce::String description = "Input in dBFS, 20 Hz to 20 kHz";
-    if (statusText().isNotEmpty()) description += ". " + statusText();
+    if (status.isNotEmpty()) description += ". " + status;
     if (view.harmonics())
         description += ". Hum " + valueText::frequency (view.fundamentalHz());
     if (const auto certainty = view.confidence())
