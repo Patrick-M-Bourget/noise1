@@ -189,7 +189,6 @@ Body::Body (PluginProcessor& p)
     listen.setClickingTogglesState (true);
     listen.onClick = [this] { owner.setListenRemoved (listen.getToggleState()); tick (0); };
     staple::setHelp (clear, "Remove the saved profile and cancel capture.");
-    staple::setHelp (listen, "Hear the aligned original minus the processed signal, including hum filter phase changes. Mix is ignored.");
 }
 
 void Body::makeMeters (int channels)
@@ -284,8 +283,10 @@ void Body::tick (double seconds)
     learn.setTitle (name);
     learn.setButtonText (name);
     staple::setHelp (learn, capturing() ? "Cancel and retain the previous measurement."
+                                      : bypass ? "Turn off bypass to learn a noise profile."
                                       : owner.qualityPending() ? "Wait for the host to prepare the selected quality."
                                       : live ? "Choose Monitor or Studio and prepare before learning."
+                                      : state.pending ? "Wait for the host to apply the new Hum settings before learning."
                                              : "Capture three seconds of noise alone. Success replaces the previous profile.");
     learn.setDescription (capturing() ? statusText() + " " + valueText::percent (progress() * 100) : statusText());
     juce::String description = "Input in dBFS, 20 Hz to 20 kHz";
@@ -300,6 +301,9 @@ void Body::tick (double seconds)
     clear.setVisible (! capturing());
     listen.setEnabled (! bypass);
     listen.setToggleState (owner.listeningRemoved(), dontSendNotification);
+    staple::setHelp (listen, bypass ? "Turn off bypass to hear the removed signal."
+                             : listen.getToggleState() ? "Click again to hear normal output with Mix applied."
+                             : "Hear what processing removes, including Hum phase changes. Mix is ignored.");
     outputLabel.setText (listen.getToggleState() ? "Removed" : "Out");
     output->setTitle (listen.getToggleState() ? "Removed dBFS" : "Output dBFS");
     controls.update (state);
