@@ -136,6 +136,8 @@ Body::Body (PluginProcessor& p)
     : EditorTick::Client (static_cast<Component&> (*this)), owner (p), history (*this, *this), controls (p)
 {
     owner.inputTap.skip();
+    addAndMakeVisible (inputLabel);
+    addAndMakeVisible (outputLabel);
     addAndMakeVisible (view);
     addAndMakeVisible (controls);
     controls.relayout = [this] { resized(); };
@@ -269,7 +271,8 @@ void Body::tick (double seconds)
     clear.setVisible (! capturing());
     listen.setEnabled (! bypass);
     listen.setToggleState (owner.listeningRemoved(), dontSendNotification);
-    output->setTitle (owner.listeningRemoved() ? "Removed dBFS" : "Output dBFS");
+    outputLabel.setText (listen.getToggleState() ? "Removed" : "Out");
+    output->setTitle (listen.getToggleState() ? "Removed dBFS" : "Output dBFS");
     controls.update (state.pending);
     if (wasCapturing != capturing() || oldChannels != state.channels)
         resized();
@@ -286,8 +289,12 @@ void Body::resized()
                                                                     float (h - 3) - float (controls.height (h)) * scale));
     const int bottom = h - juce::roundToInt (float (controls.height (h)) * scale) - (h < 500 ? 3 : 12);
     view.setBounds (0, 44, w - 110, bottom - 44);
-    input->setBounds (w - 94, 47, 44, bottom - 84);
-    output->setBounds (w - 48, 47, 44, bottom - 84);
+    // Keep the bars still while auditioning the removed signal.
+    auto meters = getLocalBounds().withLeft (view.getRight() + 2).withTop (view.getY()).withBottom (view.getBottom());
+    meters.removeFromTop (3);
+    meters.removeFromBottom (staple::tokens::layout::outerPadding);
+    inputLabel.place (*input, meters.removeFromLeft (staple::tokens::layout::meterWidth));
+    outputLabel.place (*output, meters);
     learn.setBounds (12, 5, learn.idealWidth(), 26);
     clear.setBounds (76, 5, clear.idealWidth(), 26);
     listen.setBounds (w - 112 - listen.idealWidth(), 5, listen.idealWidth(), 26);
@@ -334,8 +341,7 @@ void Body::paint (Graphics& g)
     }
     g.setFont (staple::capsLabelFont());
     g.setColour (text2);
-    g.drawText ("dBFS", w - 94, 5, 88, 26, Justification::centred);
-    g.drawText ("IN", w - 94, input->getBottom() + 4, 44, 22, Justification::centred);
-    g.drawText (owner.listeningRemoved() ? "Removed" : "OUT", w - 56, input->getBottom() + 4, 56, 22, Justification::centred);
+    const int centre = (inputLabel.getBounds().getCentreX() + outputLabel.getBounds().getCentreX()) / 2;
+    g.drawText ("dBFS", centre - 44, 5, 88, 26, Justification::centred);
 }
 } // namespace noise1

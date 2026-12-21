@@ -64,7 +64,6 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     bodyComponent->setName ("Body");
     content().addAndMakeVisible (*bodyComponent);
     bodyComponent->setExplicitFocusOrder (firstFocusOrder);
-    footerComponent.uiScaleMenu().onPicked = [this] (int) { applyUiScale(); };
     open (footerComponent);
     // KeyboardControl adopts enabled controls during open. Apply Live and
     // profile restrictions after adoption so later enabling retains key access.
