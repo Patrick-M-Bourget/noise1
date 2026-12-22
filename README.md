@@ -13,9 +13,11 @@ The [noise1 plan](https://github.com/Patrick-M-Bourget/plugkit/issues/523) track
 ### Using the editor
 
 1. Open **Quality** in the footer or use the Up and Down keys while it has focus. Select Live for Hum and Expand with zero delay. Choose Monitor or Studio to enable Learn and Denoise. The footer shows prepared latency. A pending selection takes effect when the host next prepares the processor.
-2. Set Hum first. With Frequency focused, press 5 for 50 Hz or 6 for 60 Hz. Static uses fixed notches, Gated switches individual notches and Adaptive tracks a drifting fundamental. The amber markers follow the running bank. Only Adaptive supplies confidence. Hum bank edits such as Frequency, Depth, Harmonics and Q wait for the next prepare. Power and mode changes can crossfade during playback.
+2. Set Hum first. Turn the Frequency ring for Q. Detection opens Gate floor and Hum hysteresis in Gated mode, or just Hum hysteresis in Adaptive. With Frequency focused, press 5 for 50 Hz or 6 for 60 Hz. Static uses fixed notches, Gated switches individual notches and Adaptive tracks a drifting fundamental. The amber markers follow the running bank. Only Adaptive supplies confidence. Hum bank edits such as Frequency, Depth, Harmonics and Q wait for the next prepare. Power and mode changes can crossfade during playback.
 3. Play three seconds of noise alone and press Learn. The teal Capture trace previews the post-hum signal. Cancel or a failed recording retains the previous measurement. A successful capture replaces it. Clear removes the saved profile. Changes to channel count, sample rate or window can make a profile incompatible. If Hum changes, relearn.
-4. Enable Denoise and choose Wiener or Subtraction. Amount blends the stage result. Expand reduces low-level passages. Advanced reveals Q and detector settings as well as Attack, Hold, Release and Hysteresis.
+4. Enable Denoise and choose Wiener or Subtraction from Algorithm in the footer. Amount blends the stage result.
+5. Enable Expand to reduce low-level passages. The Threshold ring sets Hysteresis. Open Timing for Attack and Release, then turn the Release ring for Hold. Escape closes a drawer without moving the main controls.
+6. Compare IN on the left of the spectrum with OUT on the right. Listen Removed changes the right meter to REMOVED.
 5. Use Mix for the whole chain. Listen Removed ignores Mix and includes phase changes. Output adjusts the final level. IN and OUT show channel peaks in dBFS. During audition the second meter shows Removed. Bypass, editor close and session load clear audition.
 
 Use Tab and Return to operate buttons, and arrow keys to adjust values. The standard help strip follows focus. The editor supports 75%, 100%, 125%, 150% and 200% UI scale.

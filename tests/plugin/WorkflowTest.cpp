@@ -152,8 +152,9 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     CHECK (view.harmonics() == 0);
     for (auto title : { "Hum", "Denoise", "Expand" })
         key (host, host.showing<staple::IconButton> (title));
-    key (host, host.showing<juce::Button> ("Adaptive"));
-    CHECK_FALSE (host.showing<juce::Button> ("Subtraction").isEnabled());
+    host.showing<staple::ChoiceChip> ("Hum mode").pick (2);
+    host.settle (160);
+    CHECK_FALSE (host.showing<staple::ChoiceChip> ("Algorithm").isEnabled());
     const auto s = p.heldSettings();
     CHECK (s.hum.mode == HumMode::adaptive);
     CHECK (s.denoise.enabled);
@@ -190,7 +191,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     stream.play (p, 4096);
     auto& amount = host.showing<staple::Knob> ("Amount");
     REQUIRE (host.settleUntil ([&] { return amount.isEnabled(); }));
-    key (host, host.showing<juce::Button> ("Subtraction"));
+    host.showing<staple::ChoiceChip> ("Algorithm").pick (1);
     CHECK (p.heldSettings().denoise.algorithm == Algorithm::subtraction);
     auto& denoise = host.showing<staple::IconButton> ("Denoise");
     key (host, denoise);
@@ -219,7 +220,8 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     CHECK (listen.getButtonText() == "Listen Removed");
     CHECK (listen.getBounds() == listenBounds);
     host.showing<PeakMeter> ("Output dBFS");
-    key (host, host.showing<juce::Button> ("Static"));
+    host.showing<staple::ChoiceChip> ("Hum mode").pick (0);
+    host.settle (160);
     stream.play (p, 12000);
     host.settle (180);
     CHECK_FALSE (host.showing<NoiseView>().confidence());
@@ -241,46 +243,54 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     host.settle (180);
     CHECK_FALSE (p.display().pending);
     CHECK (std::abs (host.showing<NoiseView>().fundamentalHz() - 50) < 0.01);
-    key (host, host.showing<FooterAdvanced>());
-    for (auto name : { "Attack", "Hold", "Release", "Hysteresis", "Q", "Gate floor", "Hum hysteresis" })
+    key (host, host.showing<staple::SectionTab> ("Timing").face());
+    for (auto name : { "Attack", "Release" })
         CHECK (host.showing<staple::Knob> (name).getWidth() > 0);
+    for (auto name : { "Q", "Hold", "Hysteresis" })
+        CHECK (host.showing<staple::ParameterRing> (name).getWidth() > 0);
+    REQUIRE (host.press (juce::KeyPress (juce::KeyPress::escapeKey)));
+    host.settle (160);
+    CHECK_FALSE (host.showing<Controls>().drawerOpen());
 }
 
 TEST_CASE ("Local power disables matching knobs, preserves values and respects Hum mode")
 {
     Host host;
-    auto& advanced = host.showing<FooterAdvanced>();
-    CHECK (advanced.getTitle().contains ("Hum and Expand"));
-    CHECK (staple::helpTextOf (advanced).contains ("Expand"));
-    key (host, advanced);
+    auto& detection = host.showing<staple::SectionTab> ("Detection");
+    auto& timing = host.showing<staple::SectionTab> ("Timing");
     auto& frequency = host.showing<staple::Knob> ("Frequency");
-    auto& attack = host.showing<staple::Knob> ("Attack");
-    auto& floor = host.showing<staple::Knob> ("Gate floor");
-    auto& margin = host.showing<staple::Knob> ("Hum hysteresis");
     auto& hum = host.showing<staple::IconButton> ("Hum");
     CHECK_FALSE (frequency.isEnabled());
-    CHECK_FALSE (attack.isEnabled());
+    CHECK_FALSE (timing.isEnabled());
     CHECK_FALSE (frequency.commitTypedText ("50"));
     key (host, hum);
     CHECK (frequency.isEnabled());
-    CHECK_FALSE (floor.isEnabled());
-    CHECK_FALSE (margin.isEnabled());
-    key (host, host.showing<juce::Button> ("Gated"));
-    CHECK (floor.isEnabled());
-    CHECK (margin.isEnabled());
+    CHECK_FALSE (detection.isEnabled());
+    host.showing<staple::ChoiceChip> ("Hum mode").pick (1);
+    host.settle (160);
+    key (host, detection.face());
+    CHECK (host.showing<staple::Knob> ("Gate floor").isEnabled());
+    CHECK (host.showing<staple::Knob> ("Hum hysteresis").isEnabled());
     key (host, hum);
-    CHECK_FALSE (floor.isEnabled());
-    CHECK_FALSE (margin.isEnabled());
+    CHECK_FALSE (detection.isOpen());
     host.set ("hum_frequency", 50.0f);
     key (host, host.showing<staple::IconButton> ("Expand"));
-    CHECK (attack.isEnabled());
+    CHECK (timing.isEnabled());
     CHECK_FALSE (frequency.isEnabled());
     key (host, hum);
     CHECK (frequency.getValue() == 50.0);
-    CHECK (floor.isEnabled());
-    key (host, host.showing<juce::Button> ("Adaptive"));
-    CHECK_FALSE (floor.isEnabled());
-    CHECK (margin.isEnabled());
+    host.showing<staple::ChoiceChip> ("Hum mode").pick (2);
+    host.settle (160);
+    key (host, detection.face());
+    CHECK_FALSE (host.showing<staple::Knob> ("Gate floor").isEnabled());
+    CHECK (host.showing<staple::Knob> ("Hum hysteresis").isEnabled());
+    CHECK (host.showing<staple::Knob> ("Hum hysteresis").hasKeyboardFocus (false));
+    REQUIRE (host.press (juce::KeyPress (juce::KeyPress::escapeKey)));
+    REQUIRE (host.settleUntil ([&] { return detection.face().hasKeyboardFocus (false); }));
+    key (host, detection.face());
+    key (host, timing.face());
+    CHECK_FALSE (detection.isOpen());
+    CHECK (host.showing<staple::Knob> ("Attack").isEnabled());
     key (host, host.showing<staple::IconButton> ("Denoise"));
     CHECK_FALSE (host.showing<staple::Knob> ("Amount").isEnabled());
     CHECK (host.showing<staple::ChoiceChip> ("Quality").isEnabled());
@@ -290,7 +300,8 @@ TEST_CASE ("Profile workflow keeps controls inside the editor at every offered s
 {
     Host host;
     auto& editor = dynamic_cast<PluginEditor&> (*host.editor);
-    key (host, host.showing<FooterAdvanced>());
+    key (host, host.showing<staple::IconButton> ("Expand"));
+    key (host, host.showing<staple::SectionTab> ("Timing").face());
     for (int percent : uiScale::percents)
     for (auto size : { juce::Point<int> { 960, 600 }, juce::Point<int> { 2560, 1600 } })
     {
@@ -302,20 +313,18 @@ TEST_CASE ("Profile workflow keeps controls inside the editor at every offered s
         auto plot = host.inEditor (host.showing<NoiseView>());
         REQUIRE (plot.getHeight() >= 90);
         const auto boundsOf = [&host] (const char* name) { return host.inEditor (host.showing<staple::Knob> (name)); };
-        // Leave a distinct gap for the Expand heading between the two groups.
-        const auto margin = boundsOf ("Hum hysteresis");
-        const auto attack = boundsOf ("Attack");
-        CHECK (attack.getCentreY() == margin.getCentreY());
-        CHECK (attack.getX() - margin.getRight() > margin.getWidth());
-        CHECK (attack.getY() > boundsOf ("Amount").getBottom());
-        CHECK (boundsOf ("Hysteresis").getX() > boundsOf ("Release").getRight());
+        CHECK (host.inEditor (host.showing<PeakMeter> ("Input dBFS")).getRight() <= plot.getX());
+        CHECK (host.inEditor (host.showing<PeakMeter> ("Output dBFS")).getX() >= plot.getRight());
+        CHECK (boundsOf ("Release").getRight() <= plot.getRight());
+        CHECK (boundsOf ("Attack").getRight() <= boundsOf ("Release").getX());
+        CHECK (boundsOf ("Attack").getBottom() < boundsOf ("Amount").getY());
         for (auto* dial : host.findAll<staple::Knob>())
         {
             if (! dial->isShowing()) continue;
             auto bounds = host.inEditor (*dial);
             CHECK_FALSE (dial->getTitle().isEmpty());
             CHECK (editor.getLocalBounds().contains (bounds));
-            CHECK_FALSE (bounds.intersects (plot));
+            if (! dial->findParentComponentOfClass<staple::SlideOutPanel>()) CHECK_FALSE (bounds.intersects (plot));
         }
         for (auto* button : host.findAll<staple::PillButton>())
             if (button->isShowing())
@@ -369,7 +378,7 @@ TEST_CASE ("Profile workflow renders prepared Monitor and real capture progress"
     CHECK (std::abs (body.progress() - 0.6) < 1e-6);
     CHECK (p.display().capture.receivedSamples == 86400);
     harness::writeSnapshot (*host.editor, "learning");
-    key (host, host.showing<FooterAdvanced>());
+    key (host, host.showing<staple::SectionTab> ("Timing").face());
     auto& editor = dynamic_cast<PluginEditor&> (*host.editor);
     for (int scale : { 75, 200 })
     {
