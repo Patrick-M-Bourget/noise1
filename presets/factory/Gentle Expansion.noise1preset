@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <noise1 version="4">
+  <PARAM id="denoise_enabled" value="0"/>
   <PARAM id="expand_enabled" value="1"/>
   <PARAM id="expand_ratio" value="1.5"/>
   <PARAM id="expand_threshold" value="-55"/>

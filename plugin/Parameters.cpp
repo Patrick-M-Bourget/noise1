@@ -20,7 +20,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         Float { "hum_q", "Q", stepped (2, 60, 0.1), 12, fixedText (1, "") },
         Float { "hum_gate_floor", "Gate floor", stepped (-100, -20, 1), -60, fixedText (0, "dB") },
         Float { "hum_hysteresis", "Hum hysteresis", stepped (0, 12, 0.1), 3, fixedText (1, "dB") },
-        Bool { "denoise_enabled", "Denoise" },
+        Bool { "denoise_enabled", "Denoise", true },
         Choice { "denoise_algorithm", "Algorithm", { "Wiener", "Subtraction" } },
         Float { "denoise_sensitivity", "Sensitivity", stepped (-12, 12, 0.1), 0, fixedText (1, "dB") },
         Float { "denoise_amount", "Amount", stepped (0, 100, 1), 50, fixedText (0, "%") },

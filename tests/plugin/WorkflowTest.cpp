@@ -51,6 +51,8 @@ TEST_CASE ("Profile workflow survives editor closure, cancellation, failed repla
     Host host;
     auto& p = host.processor;
     Stream stream;
+    p.requestQuality (Quality::live);
+    p.prepareToPlay (48000, 512);
     CHECK_FALSE (p.learn());
     p.requestQuality (Quality::monitor);
     p.prepareToPlay (48000, 512);
@@ -106,7 +108,7 @@ namespace
 {
 using namespace plugkit::ui;
 
-void key (Host& host, juce::Button& button)
+void key (Host& host, juce::Component& button)
 {
     REQUIRE (button.isEnabled());
     button.grabKeyboardFocus();
@@ -160,17 +162,23 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     Host host;
     auto& p = host.processor;
     auto& live = host.showing<staple::PillButton> ("Learn");
+    auto& body = host.showing<Body>();
+    CHECK (p.requestedQuality() == Quality::monitor);
+    CHECK (live.isEnabled());
+    CHECK (body.statusText() == "Press Learn on 3 s of noise alone");
+    p.requestQuality (Quality::live);
+    p.prepareToPlay (48000, 512);
+    host.settle (180);
     CHECK_FALSE (live.isEnabled());
     CHECK (live.getDescription().contains ("Monitor"));
-    auto& body = host.showing<Body>();
+    CHECK (body.statusText() == "Denoise needs Monitor or Studio");
+    auto& power = host.showing<staple::Knob> ("Amount");
+    key (host, power);
     CHECK (body.statusText() == "For hiss, set Quality to Monitor or Studio");
-    auto& expand = host.showing<staple::IconButton> ("Expand");
+    auto& expand = host.showing<staple::Knob> ("Threshold");
     key (host, expand);
     CHECK (body.statusText().isEmpty());
     key (host, expand);
-    auto& power = host.showing<staple::IconButton> ("Denoise");
-    key (host, power);
-    CHECK (body.statusText() == "Denoise needs Monitor or Studio");
     key (host, power);
     auto& quality = host.showing<staple::ChoiceChip> ("Quality");
     quality.grabKeyboardFocus();
@@ -191,15 +199,15 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     auto& view = host.showing<NoiseView>();
     CHECK_FALSE (view.confidence());
     CHECK (view.harmonics() == 0);
-    for (auto title : { "Hum", "Denoise", "Expand" })
-        key (host, host.showing<staple::IconButton> (title));
+    key (host, host.showing<staple::Knob> ("Depth"));
+    key (host, expand);
     host.showing<staple::ChoiceChip> ("Hum mode").pick (2);
     host.settle (160);
-    CHECK_FALSE (host.showing<staple::ChoiceChip> ("Algorithm").isEnabled());
+    CHECK (host.showing<staple::ChoiceChip> ("Algorithm").isEnabled());
     const auto s = p.heldSettings();
     CHECK (s.hum.mode == HumMode::adaptive);
     CHECK (s.denoise.enabled);
-    CHECK_FALSE (host.showing<staple::Knob> ("Amount").isEnabled());
+    CHECK (host.showing<staple::Knob> ("Amount").isPowerOn());
     CHECK (s.expand.enabled);
     Stream stream;
     stream.play (p, 40000);
@@ -231,30 +239,34 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     REQUIRE (host.showing<NoiseView>().hasOverlay());
     stream.play (p, 4096);
     auto& amount = host.showing<staple::Knob> ("Amount");
-    REQUIRE (host.settleUntil ([&] { return amount.isEnabled(); }));
+    REQUIRE (host.settleUntil ([&] { return host.showing<Body>().statusText() == "Profile ready"; }));
+    for (int i = 0; i < 130; ++i)
+        host.showing<Body>().tick (1.0 / 60);
+    CHECK (host.showing<Body>().statusText().isEmpty());
+    CHECK (host.showing<NoiseView>().hasOverlay());
     host.showing<staple::ChoiceChip> ("Algorithm").pick (1);
     CHECK (p.heldSettings().denoise.algorithm == Algorithm::subtraction);
-    auto& denoise = host.showing<staple::IconButton> ("Denoise");
-    key (host, denoise);
-    CHECK_FALSE (amount.isEnabled());
+    key (host, amount);
+    CHECK_FALSE (amount.isPowerOn());
     CHECK (host.showing<Body>().statusText() == "Profile ready. Turn on Denoise");
-    key (host, denoise);
+    key (host, amount);
     CHECK (amount.isEnabled());
     key (host, host.showing<staple::PillButton> ("Clear Profile"));
-    CHECK_FALSE (amount.isEnabled());
+    CHECK (amount.isPowerOn());
     CHECK_FALSE (host.showing<NoiseView>().hasOverlay());
     p.session().editHistory().undo();
     REQUIRE (p.display().profile);
     p.session().editHistory().redo();
     CHECK_FALSE (p.display().profile);
-    auto& listen = host.showing<staple::PillButton> ("Listen Removed");
-    CHECK (staple::helpTextOf (listen).contains ("Mix is ignored"));
+    auto& listen = host.showing<staple::IconButton> ("Listen Removed");
+    CHECK (staple::helpTextOf (listen).contains ("Mix and Auto Gain"));
+    CHECK (listen.getDescription() == staple::helpTextOf (listen));
     const auto listenBounds = listen.getBounds();
     key (host, listen);
     CHECK (listen.getButtonText() == "Stop Listening");
     CHECK (listen.getDescription() == staple::helpTextOf (listen));
     CHECK (listen.getTitle() == "Stop Listening");
-    CHECK (staple::helpTextOf (listen).contains ("again"));
+    CHECK (staple::helpTextOf (listen).contains ("restore Mix and Auto Gain"));
     CHECK (p.listeningRemoved());
     host.showing<PeakMeter> ("Removed dBFS");
     key (host, listen);
@@ -304,11 +316,13 @@ TEST_CASE ("Local power disables matching knobs, preserves values and respects H
     auto& detection = host.showing<staple::SectionTab> ("Detection");
     auto& timing = host.showing<staple::SectionTab> ("Timing");
     auto& frequency = host.showing<staple::Knob> ("Frequency");
-    auto& hum = host.showing<staple::IconButton> ("Hum");
+    auto& hum = host.showing<staple::Knob> ("Depth");
+    CHECK (hum.spokenValue (hum.getValue()).endsWith ("Hum off"));
     CHECK_FALSE (frequency.isEnabled());
     CHECK_FALSE (timing.isEnabled());
     CHECK_FALSE (frequency.commitTypedText ("50"));
     key (host, hum);
+    CHECK (hum.spokenValue (hum.getValue()).endsWith ("Hum on"));
     CHECK (frequency.isEnabled());
     CHECK_FALSE (detection.isEnabled());
     host.showing<staple::ChoiceChip> ("Hum mode").pick (1);
@@ -319,7 +333,7 @@ TEST_CASE ("Local power disables matching knobs, preserves values and respects H
     key (host, hum);
     CHECK_FALSE (detection.isOpen());
     host.set ("hum_frequency", 50.0f);
-    key (host, host.showing<staple::IconButton> ("Expand"));
+    key (host, host.showing<staple::Knob> ("Threshold"));
     CHECK (timing.isEnabled());
     CHECK_FALSE (frequency.isEnabled());
     key (host, hum);
@@ -336,16 +350,63 @@ TEST_CASE ("Local power disables matching knobs, preserves values and respects H
     key (host, timing.face());
     CHECK_FALSE (detection.isOpen());
     CHECK (host.showing<staple::Knob> ("Attack").isEnabled());
-    key (host, host.showing<staple::IconButton> ("Denoise"));
-    CHECK_FALSE (host.showing<staple::Knob> ("Amount").isEnabled());
+    key (host, host.showing<staple::Knob> ("Amount"));
+    CHECK_FALSE (host.showing<staple::Knob> ("Amount").isPowerOn());
+    CHECK_FALSE (host.showing<staple::Knob> ("Floor").isEnabled());
+    CHECK_FALSE (host.showing<staple::Knob> ("Sensitivity").isEnabled());
+    CHECK_FALSE (host.showing<staple::ChoiceChip> ("Algorithm").isEnabled());
     CHECK (host.showing<staple::ChoiceChip> ("Quality").isEnabled());
+}
+
+TEST_CASE ("The seven main dials keep stage power accessible and edit Harmonics and Range independently")
+{
+    Host host;
+    auto& wheel = host.showing<staple::Wheel> ("Amount");
+    CHECK (wheel.faceCaption().isEmpty());
+    CHECK (wheel.knob().isPowerOn());
+    CHECK (host.value ("denoise_amount") == 50.f);
+    REQUIRE (wheel.knob().commitTypedText ("62"));
+    CHECK (host.value ("denoise_amount") == 62.f);
+    CHECK_FALSE (host.processor.display().profile);
+    for (auto name : { "Depth", "Amount", "Threshold" })
+    {
+        auto& dial = host.showing<staple::Knob> (name);
+        CHECK (dial.isEnabled());
+        CHECK (dial.hasPowerToggle());
+    }
+    host.set ("denoise_enabled", 0);
+    REQUIRE (host.settleUntil ([&] { return ! wheel.knob().isPowerOn(); }));
+    key (host, wheel.knob());
+    CHECK (wheel.knob().isPowerOn());
+    CHECK (host.value ("denoise_amount") == 62.f);
+    int previous = -1;
+    for (auto name : { "Frequency", "Depth", "Sensitivity", "Amount", "Floor", "Threshold", "Ratio" })
+    {
+        const auto bounds = host.inEditor (host.showing<staple::Knob> (name));
+        CHECK (bounds.getX() > previous);
+        previous = bounds.getRight();
+    }
+    auto& harmonics = host.showing<staple::ParameterRing> ("Harmonics");
+    auto& range = host.showing<staple::ParameterRing> ("Range");
+    CHECK_FALSE (harmonics.isEnabled());
+    CHECK_FALSE (range.isEnabled());
+    key (host, host.showing<staple::Knob> ("Depth"));
+    key (host, host.showing<staple::Knob> ("Threshold"));
+    const float depth = host.value ("hum_depth");
+    const float ratio = host.value ("expand_ratio");
+    REQUIRE (harmonics.commitTypedText ("12"));
+    REQUIRE (range.commitTypedText ("16"));
+    CHECK (host.value ("hum_harmonics") == 12.0f);
+    CHECK (host.value ("expand_range") == 16.0f);
+    CHECK (host.value ("hum_depth") == depth);
+    CHECK (host.value ("expand_ratio") == ratio);
 }
 
 TEST_CASE ("Profile workflow keeps controls inside the editor at every offered scale")
 {
     Host host;
     auto& editor = dynamic_cast<PluginEditor&> (*host.editor);
-    key (host, host.showing<staple::IconButton> ("Expand"));
+    key (host, host.showing<staple::Knob> ("Threshold"));
     key (host, host.showing<staple::SectionTab> ("Timing").face());
     for (int percent : uiScale::percents)
     for (auto size : { juce::Point<int> { 960, 600 }, juce::Point<int> { 2560, 1600 } })
@@ -410,7 +471,7 @@ TEST_CASE ("Profile workflow renders prepared Monitor and real capture progress"
     host.settle (120);
     CHECK (view.hasOverlay());
     CHECK_FALSE (view.isCapturing());
-    CHECK (body.statusText() == "Profile ready. Adjust Amount");
+    CHECK (body.statusText() == "Profile ready");
     harness::writeSnapshot (*host.editor, "profile-ready");
     REQUIRE (p.learn());
     for (int i = 0; i < 108; ++i)

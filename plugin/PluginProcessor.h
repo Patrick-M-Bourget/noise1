@@ -139,7 +139,7 @@ private:
     bool discontinuity (int samples);
 
     static_assert (std::atomic<Quality>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
-    std::atomic<Quality> requested { Quality::live }, prepared { Quality::live };
+    std::atomic<Quality> requested { Quality::monitor }, prepared { Quality::monitor };
     std::atomic<bool> audition { false }, resetRequested { false };
     std::atomic<double> tail { 0 };
     std::optional<std::int64_t> lastStart;

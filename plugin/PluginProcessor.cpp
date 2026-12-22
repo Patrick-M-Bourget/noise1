@@ -138,6 +138,7 @@ PluginProcessor::PluginProcessor (juce::File userSettingsFile, juce::File preset
       sessionState (*this, parameters, sessionConfig (std::move (userSettingsFile), std::move (presetFolder),
           { [this] { return capturePresetData(); }, [this] (const juce::ValueTree& data) { applyPresetData (data); } }))
 {
+    tail = Engine::tailSecondsFor (heldSettings());
 }
 
 void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock)
@@ -253,7 +254,7 @@ void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
 
 bool PluginProcessor::learn()
 {
-    if (preparedQuality() == Quality::live || heldSettings().globalBypass)
+    if (preparedRate() <= 0 || preparedQuality() == Quality::live || heldSettings().globalBypass)
         return false;
     captureTap().skip();
     command = ++sequence * 2 + 1;

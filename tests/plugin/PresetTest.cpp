@@ -117,12 +117,13 @@ TEST_CASE ("Preset factory recall preserves the measurement and cancels transien
         CHECK (p.display().capture.state != PluginProcessor::Learner::State::capturing);
         CHECK (bool (profile (p) == bytes));
         const auto settings = p.heldSettings();
+        CHECK (settings.denoise.enabled == (item.name == "Dialogue Hiss"));
         if (item.name == "Default")
             CHECK (settings.hum.mode == HumMode::off);
         else if (item.name == "Guitar Hum")
             CHECK (settings.hum.mode == HumMode::fixed);
         else if (item.name == "Dialogue Hiss")
-            CHECK (settings.denoise.enabled);
+            CHECK (settings.denoise.amount == 0.35);
         else if (item.name == "Gentle Expansion")
             CHECK (settings.expand.enabled);
         else FAIL ("Unexpected factory preset");
@@ -413,6 +414,7 @@ TEST_CASE ("Preset automation keeps the sample timeline and glides level changes
             compare (reference, run (offline, block));
 
     Processor gain;
+    gain.requestQuality (Quality::live);
     gain.prepareToPlay (48000, 256);
     edit (gain, "output_gain", -12);
     juce::AudioBuffer<float> signal (2, 8192);
@@ -430,6 +432,7 @@ TEST_CASE ("Hum automation retunes the playing signal, preserves latency and set
     juce::ScopedJuceInitialiser_GUI gui;
     Processor p;
     edit (p, "hum_enabled", 1);
+    p.requestQuality (Quality::live);
     edit (p, "hum_depth", 0);
     p.prepareToPlay (48000, 512);
     juce::AudioBuffer<float> audio (2, 512);

@@ -10,70 +10,58 @@ using namespace plugkit::ui;
 using namespace staple::tokens::colour;
 using namespace juce;
 using Learner = PluginProcessor::Learner;
+namespace refined = staple::tokens::knob::refined;
 
 Controls::Controls (PluginProcessor& p)
-    : frequency (*p.parameterState().getParameter ("hum_frequency")), modeParameter (*p.parameterState().getParameter ("hum_mode")),
+    : frequency (*p.parameterState().getParameter ("hum_frequency")),
+      amount (*p.parameterState().getParameter ("denoise_amount"), "Amount", refined::wheelCompact,
+              [] (double x) { return valueText::percent (x); }, "Click power or press Space to toggle Denoise. Drag Amount or press F2 to set the blend. Learn a profile to hear it."),
+      modeParameter (*p.parameterState().getParameter ("hum_mode")),
       mode (modeParameter, p.session().editHistory(), { .available = [&p] { return p.heldSettings().hum.mode != HumMode::off; } })
 {
-    addAndMakeVisible (slab);
-    const char* ids[] { "hum_enabled", "denoise_enabled", "expand_enabled" };
-    for (size_t i = 0; i < power.size(); ++i)
-    {
-        auto& parameter = *p.parameterState().getParameter (ids[i]);
-        auto name = parameter.getName (40);
-        auto& button = power[i];
-        button = std::make_unique<staple::IconButton> (name, staple::Icon::power);
-        button->setTitle (name);
-        button->setWantsKeyboardFocus (true);
-        button->setClickingTogglesState (true);
-        button->setLitColour (text1);
-        staple::setHelp (*button, "Turn " + name + " on or off.");
-        addAndMakeVisible (*button);
-        switches[i] = std::make_unique<ButtonParameterAttachment> (parameter, *button);
-    }
+    addAndMakeVisible (strip);
+    amount.setLook (staple::Knob::Look::refined);
+    addAndMakeVisible (amount);
     setInterceptsMouseClicks (false, true);
     addAndMakeVisible (mode);
     staple::setHelp (mode, "Static uses fixed notches. Gated checks each harmonic. Adaptive tracks drifting hum.");
 
-    auto add = [&] (const char* id, const char* help, staple::LabelledKnob::Reading format, const char* caption = nullptr) {
+    auto add = [&] (Dial index, const char* id, const char* help, staple::LabelledKnob::Reading format, const char* caption = nullptr) {
         auto& param = *p.parameterState().getParameter (id);
-        const auto index = knobs.size();
-        const float size = index >= 9 ? 46.f : index % 3 == 1 ? 72.f : 54.f;
-        auto& knob = *knobs.emplace_back (std::make_unique<staple::LabelledKnob> (param, caption ? String (caption) : param.getName (40), size, format, help));
-        knob.setLook (staple::Knob::Look::refined);
-        knob.knob().setNumericFace (format);
-        addAndMakeVisible (knob);
+        const float size = index >= gateFloor ? 46.f : index == sensitivity || index == floorDial ? refined::medium : refined::small;
+        auto& knob = knobs[index];
+        knob = std::make_unique<staple::LabelledKnob> (param, caption ? String (caption) : param.getName (40), size, format, help);
+        knob->setLook (staple::Knob::Look::refined);
+        knob->knob().setNumericFace (format);
+        addAndMakeVisible (*knob);
     };
     auto db = [] (double x) { return valueText::signedDb (x, { 0, true, false, false }); };
     auto ms = [] (double x) { return valueText::time (x); };
-    add ("hum_frequency", "Press 5 for 50 Hz or 6 for 60 Hz. The ring sets Q.", [] (double x) { return valueText::frequency (x); });
-    add ("hum_depth", "Maximum attenuation per notch.", db);
-    add ("hum_harmonics", "Number of notches including the fundamental.",
-         [] (double x) { return valueText::number (x).upToFirstOccurrenceOf (".", false, false); });
-    add ("denoise_sensitivity", "Raise or lower the measured noise level.", [] (double x) { return valueText::signedDb (x); });
-    add ("denoise_amount", "Blend the filtered signal with the denoiser input.", [] (double x) { return valueText::percent (x); });
-    add ("denoise_floor", "Residual depth below the measured profile.", db);
-    add ("expand_ratio", "Expansion below threshold.", valueText::ratio);
-    add ("expand_threshold", "Level where downward expansion starts. The ring sets Hysteresis.", db);
-    add ("expand_range", "Maximum attenuation from expansion.", db);
-    add ("hum_gate_floor", "Detection threshold in Gated mode.", db);
-    add ("hum_hysteresis", "Detection margin in Gated and Adaptive modes.", [] (double x) { return valueText::signedDb (x, { 1, true, false, false }); }, "Hysteresis");
-    add ("expand_attack", "Time to open on a louder signal.", ms);
-    add ("expand_release", "Time to return to expansion. The ring sets Hold.", ms);
-    auto ring = [&] (size_t index, const char* id, const char* help) {
+    add (fundamental, "hum_frequency", "Press 5 for 50 Hz or 6 for 60 Hz. The ring sets Q.", [] (double x) { return valueText::frequency (x); });
+    add (depth, "hum_depth", "Click the face or press Space to toggle Hum. Drag or press F2 for notch depth. The ring sets Harmonics.", db);
+    add (sensitivity, "denoise_sensitivity", "Raise or lower the measured noise level.", [] (double x) { return valueText::signedDb (x); });
+    add (floorDial, "denoise_floor", "Residual depth below the measured profile.", db);
+    add (ratio, "expand_ratio", "Expansion below threshold. The outer ring limits the reduction in dB.", valueText::ratio);
+    add (threshold, "expand_threshold", "Click the face or press Space to toggle Expand. Drag or press F2 for Threshold. The ring sets Hysteresis.", db);
+    add (gateFloor, "hum_gate_floor", "Detection threshold in Gated mode.", db);
+    add (humMargin, "hum_hysteresis", "Detection margin in Gated and Adaptive modes.", [] (double x) { return valueText::signedDb (x, { 1, true, false, false }); }, "Hysteresis");
+    add (attack, "expand_attack", "Time to open on a louder signal.", ms);
+    add (release, "expand_release", "Time to return to expansion. The ring sets Hold.", ms);
+    auto ring = [&] (Dial index, const char* id, const char* help) {
         auto& knob = *knobs[index];
         auto r = std::make_unique<staple::ParameterRing> (knob.knob(), *p.parameterState().getParameter (id));
         r->setStyle (staple::ParameterRing::Style::hairline);
         staple::setHelp (*r, help);
+        if (index != release) knob.addAndMakeVisible (*r);
         return r;
     };
-    q = ring (0, "hum_q", "Higher Q narrows each notch.");
-    hysteresis = ring (7, "expand_hysteresis", "Difference between opening and closing thresholds.");
-    hold = ring (12, "expand_hold", "Time to remain open before release.");
-    knobs[0]->addAndMakeVisible (*q);
-    knobs[7]->addAndMakeVisible (*hysteresis);
-    detectorCard = std::make_unique<staple::SlideOutPanel> (*knobs[9], *knobs[10]);
-    timingCard = std::make_unique<staple::SlideOutPanel> (*knobs[11], *knobs[12]);
+    q = ring (fundamental, "hum_q", "Higher Q narrows each notch.");
+    harmonics = ring (depth, "hum_harmonics", "Number of notches including the fundamental.");
+    hysteresis = ring (threshold, "expand_hysteresis", "Difference between opening and closing thresholds.");
+    range = ring (ratio, "expand_range", "Maximum attenuation from expansion.");
+    hold = ring (release, "expand_hold", "Time to remain open before release.");
+    detectorCard = std::make_unique<staple::SlideOutPanel> (*knobs[gateFloor], *knobs[humMargin]);
+    timingCard = std::make_unique<staple::SlideOutPanel> (*knobs[attack], *knobs[release]);
     timingCard->addSecondRing (*hold);
     auto attach = [this] (staple::SectionTab& tab, staple::SectionTab& other, staple::SlideOutPanel& card, const char* help) {
         addChildComponent (card);
@@ -88,9 +76,17 @@ Controls::Controls (PluginProcessor& p)
     };
     attach (detection, timing, *detectorCard, "Gated uses Gate floor and Hum hysteresis. Adaptive uses Hum hysteresis.");
     attach (timing, detection, *timingCard, "Adjust Attack, Release and the Hold ring.");
-    // Wait for the editor to adopt the controls before the first refresh.
-    for (auto& button : power)
-        button->onStateChange = [this] { refreshAvailability(); };
+    auto powerOnDial = [&] (Dial index, const char* id) {
+        auto& parameter = *p.parameterState().getParameter (id);
+        auto& dial = *knobs[index];
+        dial.knob().spokenValue = [&dial, stage = parameter.getName (64)] (double) {
+            return dial.valueText() + ", " + stage + (dial.knob().isPowerOn() ? " on" : " off");
+        };
+        return staple::attachPowerToggle (dial.knob(), parameter);
+    };
+    humPower = powerOnDial (depth, "hum_enabled");
+    denoisePower = staple::attachPowerToggle (amount.knob(), *p.parameterState().getParameter ("denoise_enabled"));
+    expandPower = powerOnDial (threshold, "expand_enabled");
 }
 
 bool Controls::keyPressed (const KeyPress& key)
@@ -105,19 +101,13 @@ bool Controls::keyPressed (const KeyPress& key)
     return true;
 }
 
-void Controls::update (const PluginProcessor::Display& state)
-{
-    // A stale Hum fingerprint calls for a new measurement, but the old one
-    // can still be processing. Follow the prepared engine until it changes.
-    profileActive = state.activated && (state.status == ProfileStatus::ready || state.status == ProfileStatus::staleHum);
-    refreshAvailability();
-}
-
 void Controls::refreshAvailability()
 {
-    const bool hum = power[0]->getToggleState();
-    const bool denoise = power[1]->getToggleState() && profileActive;
-    const bool expand = power[2]->getToggleState();
+    // The three power targets must remain focusable while their stages are off.
+    // A learned profile affects the audio path, not the ability to set up the controls.
+    const bool hum = knobs[depth]->knob().isPowerOn();
+    const bool denoise = amount.knob().isPowerOn();
+    const bool expand = knobs[threshold]->knob().isPowerOn();
     mode.refresh();
     const auto choice = staple::choiceOf (modeParameter);
     const bool detecting = hum && choice != 0;
@@ -125,46 +115,62 @@ void Controls::refreshAvailability()
     timing.setEnabled (expand);
     if (! detecting) detection.setOpen (false);
     if (! expand) timing.setOpen (false);
-    for (size_t i = 0; i < 3; ++i)
-    {
-        knobs[i]->setEnabled (hum);
-        knobs[i + 3]->setEnabled (denoise);
-        knobs[i + 6]->setEnabled (expand);
-    }
-    knobs[9]->setEnabled (detecting && choice == 1);
-    knobs[10]->setEnabled (detecting);
-    knobs[11]->setEnabled (expand);
-    knobs[12]->setEnabled (expand);
+    knobs[fundamental]->setEnabled (hum);
+    harmonics->setEnabled (hum);
+    hysteresis->setEnabled (expand);
+    for (auto i : { sensitivity, floorDial }) knobs[i]->setEnabled (denoise);
+    for (auto i : { ratio, attack, release }) knobs[i]->setEnabled (expand);
+    knobs[gateFloor]->setEnabled (detecting && choice == 1);
+    knobs[humMargin]->setEnabled (detecting);
     hold->setEnabled (expand);
 }
 
 void Controls::resized()
 {
+    namespace spacing = staple::tokens::strip;
     const int top = getHeight() - stripHeight;
-    slab.setBounds (0, top, getWidth(), stripHeight);
-    slab.setDividers ({ { 360, 35, 1, 155 }, { 720, 35, 1, 155 } });
-    for (int i = 0; i < 3; ++i)
-        power[size_t (i)]->setBounds (12 + i * 360, top + 32, 30, 30);
-    detection.setBounds (345 - detection.idealWidth(), top + 32, detection.idealWidth(), 30);
-    mode.setBounds (detection.getX() - mode.widestIdealWidth() - 8, top + 34, mode.widestIdealWidth(), 26);
-    timing.setBounds (1065 - timing.idealWidth(), top + 32, timing.idealWidth(), 30);
-    for (int i = 0; i < 9; ++i)
-    {
-        const int centre = 70 + 360 * (i / 3) + 110 * (i % 3);
-        knobs[size_t (i)]->alignInColumn ({ centre - 55, top, 110, stripHeight }, top + 133, top + 185);
-    }
-    q->setBounds (knobs[0]->knob().getBounds());
-    hysteresis->setBounds (knobs[7]->knob().getBounds());
+    const int centre = getWidth() / 2;
+    strip.setBounds (0, top, getWidth(), stripHeight);
+    strip.setBulge (static_cast<float> (centre), refined::wheelCompact);
+    const int names = getHeight() - 12 - staple::LabelledKnob::labelHeight;
+    amount.setBounds (centre - amount.idealWidth() / 2, names - amount.labelTop(), amount.idealWidth(), amount.idealHeight());
+
+    constexpr int inner = spacing::mediumToWheel;
+    constexpr int flank = inner + spacing::toMedium + spacing::smallPitch / 2;
+    constexpr int edge = flank + spacing::smallPitch + 20;
+    auto place = [&] (Dial index, int offset) {
+        auto& dial = *knobs[index];
+        const int side = dial.knob().getIdealSize();
+        const int width = std::max (side, spacing::smallPitch);
+        dial.alignInColumn ({ centre + offset - width / 2, 0, width, 0 }, names - staple::LabelledKnob::gap - side / 2, names);
+    };
+    place (fundamental, -edge);
+    place (depth, -flank);
+    place (sensitivity, -inner);
+    place (floorDial, inner);
+    place (threshold, flank);
+    place (ratio, edge);
+    q->setBounds (knobs[fundamental]->knob().getBounds());
+    harmonics->setBounds (knobs[depth]->knob().getBounds());
+    hysteresis->setBounds (knobs[threshold]->knob().getBounds());
+    range->setBounds (knobs[ratio]->knob().getBounds());
+
+    const int y = staple::ControlStrip::displayBottom (strip.getBounds(), refined::wheelCompact) + 4;
+    mode.setBounds (centre - edge - mode.widestIdealWidth() / 2 + 21, y, mode.widestIdealWidth(), 26);
+    detection.setBounds (centre - flank - detection.idealWidth() / 2, y, detection.idealWidth(), 26);
+    timing.setBounds (centre + edge - timing.idealWidth() / 2, y, timing.idealWidth(), 26);
     if (detection.isOpen()) detectorCard->showAsCard (detection, drawerBounds(), &detection);
     if (timing.isOpen()) timingCard->showAsCard (timing, drawerBounds(), &timing);
 }
 
 void Controls::paintOverChildren (Graphics& g)
 {
-    g.setColour (text1);
-    g.setFont (staple::font (staple::tokens::size::fs5, staple::Weight::bold));
-    for (int i = 0; i < 3; ++i)
-        g.drawText (power[size_t (i)]->getTitle(), 46 + i * 360, slab.getY() + 32, 96, 30, Justification::centredLeft);
+    // Keep the two independent processing stages identifiable even when their dials are off.
+    g.setFont (staple::labelFont());
+    g.setColour (text2);
+    g.drawText ("Hum", mode.getBounds().withLeft (0).withRight (mode.getX() - 4), Justification::centredRight, false);
+    g.drawText ("Expand", timing.getBounds().withCentre ({ knobs[threshold]->getBounds().getCentreX(), timing.getBounds().getCentreY() }),
+                Justification::centred, false);
 }
 
 Body::Body (PluginProcessor& p)
@@ -176,7 +182,7 @@ Body::Body (PluginProcessor& p)
     addAndMakeVisible (view);
     addAndMakeVisible (controls);
 
-    for (auto* button : { &learn, &clear, &listen })
+    for (auto* button : { &learn, &clear })
     {
         addAndMakeVisible (*button);
         button->setCompact (std::nullopt);
@@ -201,7 +207,10 @@ Body::Body (PluginProcessor& p)
         edits.endTransaction();
         tick (0);
     };
-    listen.setCompact (staple::Icon::headphones);
+    addAndMakeVisible (listen);
+    listen.setTitle ("Listen Removed");
+    listen.setWantsKeyboardFocus (true);
+    listen.setLitColour (anSc);
     listen.setClickingTogglesState (true);
     listen.onClick = [this] { owner.setListenRemoved (listen.getToggleState()); tick (0); };
 }
@@ -263,7 +272,7 @@ String Body::statusText() const
         case ProfileStatus::ready:
             if (! state.activated) return "Profile pending";
             if (! settings.denoise.enabled) return "Profile ready. Turn on Denoise";
-            return "Profile ready. Adjust Amount";
+            return readySeconds > 0 ? "Profile ready" : "";
         case ProfileStatus::staleHum: return "Hum changed. Relearn";
         case ProfileStatus::wrongRate: return "Sample rate mismatch";
         case ProfileStatus::wrongLayout: return "Channel mismatch";
@@ -282,6 +291,15 @@ void Body::tick (double seconds)
     const auto oldRate = state.rate;
     const bool wasCapturing = capturing();
     state = owner.display();
+    // Announce only a completed Learn. Reopening the editor or cancelling
+    // a replacement must not re-announce the previous measurement.
+    if (wasCapturing && ! capturing() && state.status == ProfileStatus::ready
+        && (state.capture.state == Learner::State::ready || state.capture.state == Learner::State::pending))
+        readySeconds = 2.0;
+    else if (capturing() || state.status != ProfileStatus::ready)
+        readySeconds = 0;
+    else if (state.activated)
+        readySeconds = std::max (0.0, readySeconds - seconds);
     const bool prepared = state.rate > 0 && std::abs (oldRate - state.rate) > 0.01;
     if (prepared)
         view.prepare (state.rate);
@@ -317,9 +335,10 @@ void Body::tick (double seconds)
                                              : "Capture three seconds of noise alone. Success replaces the previous profile.");
     const auto status = statusText();
     learn.setDescription (capturing() ? status + " " + valueText::percent (progress() * 100)
-                                      : learn.isEnabled() ? status : staple::helpTextOf (learn));
+                                      : learn.isEnabled() && status.isNotEmpty() ? status : staple::helpTextOf (learn));
     juce::String description = "Input in dBFS, 20 Hz to 20 kHz";
     if (status.isNotEmpty()) description += ". " + status;
+    else if (state.activated && state.status == ProfileStatus::ready) description += ". Profile ready";
     if (view.harmonics())
         description += ". Hum " + valueText::frequency (view.fundamentalHz());
     if (const auto certainty = view.confidence())
@@ -351,13 +370,13 @@ void Body::tick (double seconds)
         listen.setTitle (action);
     }
     const String listenAction = bypass ? "Turn off bypass to hear the removed signal."
-                             : listen.getToggleState() ? "Hearing only what was removed. Mix is ignored. Click again for normal output."
-                             : "Hear what processing removes, including Hum phase changes. Mix is ignored.";
+                             : listen.getToggleState() ? "Hearing only what was removed. Click again to restore Mix and Auto Gain."
+                             : "Hear what processing removes, including Hum phase changes. Mix and Auto Gain are ignored.";
     staple::setHelp (listen, listenAction);
     listen.setDescription (listenAction);
     outputLabel.setText (listen.getToggleState() ? "Removed" : "Out");
     output->setTitle (listen.getToggleState() ? "Removed dBFS" : "Output dBFS");
-    controls.update (state);
+    controls.refreshAvailability();
     if (relabel || wasCapturing != capturing() || oldChannels != state.channels)
         resized();
     repaint();
@@ -380,11 +399,7 @@ void Body::resized()
     outputLabel.place (*output, meters.removeFromRight (62));
     learn.setBounds (12, 5, learn.idealWidth(), 26);
     clear.setBounds (learn.getRight() + 8, 5, clear.idealWidth(), 26);
-    // Keep the target fixed when the action changes and when resizing during audition.
-    const auto font = staple::labelFont();
-    const auto listenWidth = listen.idealWidth() - staple::textWidth (font, listen.getButtonText())
-                             + std::max (staple::textWidth (font, "Listen Removed"), staple::textWidth (font, "Stop Listening"));
-    listen.setBounds (w - 66 - listenWidth, 5, listenWidth, 26);
+    listen.setBounds (w - 94, 4, 28, 28);
 }
 
 void Body::paint (Graphics& g)
@@ -393,8 +408,8 @@ void Body::paint (Graphics& g)
     const int legend = std::max (426, w / 2 - 9);
     const auto status = statusText();
     const bool ready = status.startsWith ("Profile ready");
-    g.setFont (staple::font (staple::tokens::size::fs4, staple::Weight::semiBold));
-    g.setColour (ready ? anSc : text1);
+    g.setFont (staple::labelFont());
+    g.setColour (ready ? anSc : text2);
     if (capturing())
     {
         g.drawText ("Learning noise", learn.getRight() + 12, 5, 124, 26, Justification::centredLeft);

@@ -18,6 +18,8 @@ Version 1 opens on A. Version 2 adds comparison sides. Both start with Live and 
 
 ## Factory starting points
 
+A fresh insert starts in Monitor with Denoise on at 50%. Until a compatible profile is available, Denoise passes the signal through with Monitor’s 1,024 samples of latency. Hum and Expand work independently. Recall the Default preset to switch all three sections off without discarding a measurement.
+
 | Program | Use |
 | --- | --- |
 | Default | All three sections off, current output trim preserved. Prepared latency still applies. |
