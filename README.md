@@ -1,6 +1,6 @@
 # noise1
 
-noise1 is a mono/stereo noise suppression plugin in development. The Engine composes hum reduction, noise profile learning, spectral denoising and downward expansion. The default Live path preserves the input with zero latency. The editor compares incoming audio with a learned noise profile and lets you audition what the processing removes.
+noise1 is a mono/stereo noise suppression plugin in development. The Engine composes hum reduction, noise profile learning, spectral denoising and downward expansion. Monitor starts with Denoise on and Amount at 50%. Until you learn a noise profile, the signal passes unchanged with 1024 samples of latency. The editor compares incoming audio with a learned noise profile and lets you audition what the processing removes.
 
 See the [N8 measurements and release blockers](docs/validation.md), [DSP retest](docs/evidence/retest/README.md) and [reproduction instructions](docs/evidence/README.md).
 
@@ -13,14 +13,14 @@ The [noise1 plan](https://github.com/Patrick-M-Bourget/plugkit/issues/523) track
 ### Using the editor
 
 1. Open **Quality** in the footer or use the Up and Down keys while it has focus. Select Live for Hum and Expand with zero delay. Choose Monitor or Studio to enable Learn and Denoise. The footer shows prepared latency. A pending selection takes effect when the host next prepares the processor.
-2. Set Hum first. Turn the Frequency ring for Q. Detection opens Gate floor and Hum hysteresis in Gated mode, or just Hum hysteresis in Adaptive. With Frequency focused, press 5 for 50 Hz or 6 for 60 Hz. Static uses fixed notches, Gated switches individual notches and Adaptive tracks a drifting fundamental. The harmonic markers follow the running bank. Only Adaptive supplies confidence. All Hum controls respond during playback. Let the change settle before pressing Learn.
-3. Play three seconds of noise alone and press Learn. The teal Capture trace previews the post-hum signal. Cancel or a failed recording retains the previous measurement. A successful capture replaces it. Clear Profile removes the saved profile. Dismiss closes a failed first capture. Changes to channel count, sample rate or window can make a profile incompatible. If Hum changes, relearn.
-4. Enable Denoise and choose Wiener or Subtraction from Algorithm in the footer. Amount blends the stage result.
-5. Enable Expand to reduce low-level passages. The Threshold ring sets Hysteresis. Open Timing for Attack and Release, then turn the Release ring for Hold. Escape closes a drawer without moving the main controls.
-6. Compare IN on the left of the spectrum with OUT on the right. Listen Removed changes the right meter to REMOVED.
-5. Use Mix for the whole chain. Listen Removed ignores Mix and includes phase changes. Output adjusts the final level. IN and OUT show channel peaks in dBFS. During audition the second meter shows Removed. Bypass, editor close and session load clear audition.
+2. For electrical hum, click the power symbol on Depth. Turn the Frequency ring for Q and the Depth ring for Harmonics. Detection opens Gate floor and Hum hysteresis in Gated mode, or just Hum hysteresis in Adaptive. With Frequency focused, press 5 for 50 Hz or 6 for 60 Hz. Static uses fixed notches, Gated switches individual notches and Adaptive tracks a drifting fundamental. The harmonic markers follow the running bank. Only Adaptive supplies confidence. All Hum controls respond during playback. Let the change settle before pressing Learn.
+3. Press Learn as three seconds of noise alone start playing. The Capture trace previews the post-hum signal. “Profile ready” appears briefly and the Profile trace stays visible. Cancel or a failed recording retains the previous measurement. A successful capture replaces it. Clear Profile removes the saved profile. Dismiss closes a failed first capture. Changes to channel count, sample rate or window can make a profile incompatible. If Hum changes, relearn.
+4. Drag Amount to blend the filtered sound. Adjust Sensitivity and Floor or choose Wiener or Subtraction from Algorithm in the footer. You can set these before learning. Click the power symbol above the percentage to compare with Denoise off.
+5. Click the power symbol on Threshold to enable Expand to reduce low-level passages. The Threshold ring sets Hysteresis and the Ratio ring sets Range. Open Timing for Attack and Release, then turn the Release ring for Hold. Escape closes a drawer without moving the main controls.
+6. Compare IN on the left of the spectrum with OUT on the right. Click the headphones to audition the removed signal. OUT changes to REMOVED. Click again to return to the mix.
+7. Use Mix for the whole chain. Listen Removed ignores Mix and Auto Gain and includes phase changes. Output adjusts the final level. Bypass, editor close and session load clear audition.
 
-Use Tab and Return to operate buttons, and arrow keys to adjust values. The standard help strip follows focus. The editor supports 75%, 100%, 125%, 150% and 200% UI scale.
+Use Tab and Return to operate buttons, and arrow keys to adjust values. With Depth, Amount or Threshold focused, press Space or Return to toggle its stage. Press F2 to type a value when the stage is on. The standard help strip follows focus. The editor supports 75%, 100%, 125%, 150% and 200% UI scale.
 
 ### Engine contract
 

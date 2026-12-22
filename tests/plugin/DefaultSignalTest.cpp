@@ -4,12 +4,51 @@
 
 #include <algorithm>
 
-TEST_CASE ("Default noise1 preserves mono and stereo samples with zero latency")
+TEST_CASE ("A fresh insert arms Denoise in Monitor and stays dry until a profile is available")
+{
+    const juce::ScopedJuceInitialiser_GUI initialise;
+    host::TemporaryProcessor processor;
+    REQUIRE (processor.requestedQuality() == noise1::Quality::monitor);
+    REQUIRE (processor.heldSettings().denoise.enabled);
+    REQUIRE (processor.heldSettings().denoise.amount == 0.5);
+    REQUIRE_FALSE (processor.learn());
+    processor.prepareToPlay (48000, 256);
+    REQUIRE (processor.getLatencySamples() == 1024);
+    REQUIRE_FALSE (processor.qualityPending());
+    auto* amount = processor.parameterState().getParameter ("denoise_amount");
+    REQUIRE (amount);
+    amount->setValueNotifyingHost (0.75f);
+    CHECK (processor.heldSettings().denoise.amount == 0.75);
+
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> audio (2, 256);
+    for (int block = 0; block < 12; ++block)
+    {
+        auto signal = [] (int t) { return t < 0 ? 0.f : float (t % 61 - 30) / 32.f; };
+        for (int i = 0; i < 256; ++i)
+        {
+            const float x = signal (block * 256 + i);
+            audio.setSample (0, i, x);
+            audio.setSample (1, i, -x);
+        }
+        processor.processBlock (audio, midi);
+        for (int i = 0; i < 256; ++i)
+        {
+            const float x = signal (block * 256 + i - 1024);
+            REQUIRE (audio.getSample (0, i) == x);
+            REQUIRE (audio.getSample (1, i) == -x);
+        }
+    }
+    CHECK (processor.learn());
+}
+
+TEST_CASE ("Explicit Live preserves mono and stereo samples with zero latency")
 {
     const juce::ScopedJuceInitialiser_GUI initialise;
     for (const int channels : { 1, 2 })
     {
         host::TemporaryProcessor processor;
+        processor.requestQuality (noise1::Quality::live);
         const auto layout = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
         auto buses = processor.getBusesLayout();
         buses.inputBuses.set (0, layout);

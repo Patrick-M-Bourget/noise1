@@ -32,11 +32,7 @@ Footer::Footer (PluginProcessor& p)
           history.endTransaction();
       }, &p.session().editHistory()),
       algorithm (*p.parameterState().getParameter ("denoise_algorithm"), p.session().editHistory(), "Algorithm",
-                 { .available = [&p] {
-                     const auto state = p.display();
-                     return p.heldSettings().denoise.enabled && state.activated
-                         && (state.status == ProfileStatus::ready || state.status == ProfileStatus::staleHum);
-                 } })
+                 { .available = [&p] { return p.heldSettings().denoise.enabled; } })
 {
     latency.setFont (staple::labelFont());
     latency.setColour (juce::Label::textColourId, staple::tokens::colour::text2);

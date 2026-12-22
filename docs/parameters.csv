@@ -9,7 +9,7 @@ hum_harmonics,linear,1,32,1,8,1,
 hum_q,linear,2,60,0.1,12,1,
 hum_gate_floor,linear,-100,-20,1,-60,1,dB
 hum_hysteresis,linear,0,12,0.1,3,1,dB
-denoise_enabled,bool,0,1,1,0,1,
+denoise_enabled,bool,0,1,1,1,1,
 denoise_algorithm,choice,0,1,1,0,1,
 denoise_sensitivity,linear,-12,12,0.1,0,1,dB
 denoise_amount,linear,0,100,1,50,1,%
