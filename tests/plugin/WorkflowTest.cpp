@@ -122,21 +122,37 @@ TEST_CASE ("Profile workflow distinguishes a failed first Learn from a failed re
     Stream stream;
     p.requestQuality (Quality::monitor);
     p.prepareToPlay (48000, 512);
-    auto& clear = host.showing<staple::PillButton> ("Clear");
     REQUIRE (p.learn());
     stream.play (p, 144000, 0);
     host.settle (180);
-    CHECK (clear.isEnabled());
+    auto& clear = host.showing<staple::PillButton> ("Dismiss");
+    REQUIRE (clear.isEnabled());
     CHECK (clear.getDescription().contains ("Dismiss"));
+    CHECK (clear.getButtonText() == "Dismiss");
+    const auto beforeDismiss = p.session().editHistory().undoSteps();
+    key (host, clear);
+    stream.play (p, 4096);
+    host.settle (120);
+    CHECK_FALSE (clear.isVisible());
+    CHECK (p.display().capture.error == plugkit::dynamics::NoiseProfileLearner::Error::none);
+    CHECK (p.session().editHistory().undoSteps() == beforeDismiss);
     REQUIRE (p.learn());
     stream.play (p, 144000);
     REQUIRE (p.display().status == ProfileStatus::ready);
     REQUIRE (p.learn());
     stream.play (p, 144000, 0);
     host.settle (180);
+    CHECK (clear.isVisible());
+    CHECK (clear.getButtonText() == "Clear Profile");
+    CHECK (clear.getTitle() == "Clear Profile");
+    CHECK (host.showing<Body>().statusText().contains ("Profile kept"));
     CHECK (clear.getDescription().contains ("previous profile"));
     CHECK (clear.getDescription() == staple::helpTextOf (clear));
     CHECK (p.display().status == ProfileStatus::ready);
+    key (host, clear);
+    CHECK_FALSE (p.display().profile);
+    p.session().editHistory().undo();
+    REQUIRE (p.display().profile);
 }
 
 TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the processor")
@@ -147,7 +163,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     CHECK_FALSE (live.isEnabled());
     CHECK (live.getDescription().contains ("Monitor"));
     auto& body = host.showing<Body>();
-    CHECK (body.statusText() == "Buzz? Try Hum. Hiss? Try Monitor.");
+    CHECK (body.statusText() == "For hiss, set Quality to Monitor or Studio");
     auto& expand = host.showing<staple::IconButton> ("Expand");
     key (host, expand);
     CHECK (body.statusText().isEmpty());
@@ -224,7 +240,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     CHECK (host.showing<Body>().statusText() == "Profile ready. Turn on Denoise");
     key (host, denoise);
     CHECK (amount.isEnabled());
-    key (host, host.showing<staple::PillButton> ("Clear"));
+    key (host, host.showing<staple::PillButton> ("Clear Profile"));
     CHECK_FALSE (amount.isEnabled());
     CHECK_FALSE (host.showing<NoiseView>().hasOverlay());
     p.session().editHistory().undo();
@@ -236,6 +252,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     const auto listenBounds = listen.getBounds();
     key (host, listen);
     CHECK (listen.getButtonText() == "Stop Listening");
+    CHECK (listen.getDescription() == staple::helpTextOf (listen));
     CHECK (listen.getTitle() == "Stop Listening");
     CHECK (staple::helpTextOf (listen).contains ("again"));
     CHECK (p.listeningRemoved());
@@ -393,7 +410,7 @@ TEST_CASE ("Profile workflow renders prepared Monitor and real capture progress"
     host.settle (120);
     CHECK (view.hasOverlay());
     CHECK_FALSE (view.isCapturing());
-    CHECK (body.statusText() == "Profile ready");
+    CHECK (body.statusText() == "Profile ready. Adjust Amount");
     harness::writeSnapshot (*host.editor, "profile-ready");
     REQUIRE (p.learn());
     for (int i = 0; i < 108; ++i)
