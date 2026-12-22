@@ -188,6 +188,13 @@ Body::Body (PluginProcessor& p)
         tick (0);
     };
     clear.onClick = [this] {
+        if (state.status == ProfileStatus::empty)
+        {
+            // A failed first capture has no profile to delete or restore.
+            owner.cancel();
+            tick (0);
+            return;
+        }
         auto& edits = owner.session().editHistory();
         edits.beginTransaction();
         owner.clear();
@@ -234,26 +241,29 @@ String Body::statusText() const
     {
         if (settings.denoise.enabled) return "Denoise needs Monitor or Studio";
         if (settings.hum.mode != HumMode::off || settings.expand.enabled) return {};
-        return "Buzz? Try Hum. Hiss? Try Monitor.";
+        return "For hiss, set Quality to Monitor or Studio";
     }
-    if (state.rejected) return "Try Learn again";
+    const auto failure = [this] (const String& reason) {
+        return state.profile ? reason + ". Profile kept" : reason;
+    };
+    if (state.rejected) return failure ("Try Learn again");
     switch (state.capture.error)
     {
-        case Learner::Error::silent: return "Too quiet to learn";
-        case Learner::Error::clipped: return "Clipped input";
-        case Learner::Error::overRange: return "Noise level too high";
-        case Learner::Error::nonFinite: return "Invalid samples";
+        case Learner::Error::silent: return failure ("Too quiet to learn");
+        case Learner::Error::clipped: return failure ("Clipped input");
+        case Learner::Error::overRange: return failure ("Noise level too high");
+        case Learner::Error::nonFinite: return failure ("Invalid samples");
         case Learner::Error::none: break;
-        case Learner::Error::invalidFormat: return "Invalid format";
-        case Learner::Error::missingInput: return "No input";
-        case Learner::Error::incomplete: return "Incomplete capture";
+        case Learner::Error::invalidFormat: return failure ("Invalid format");
+        case Learner::Error::missingInput: return failure ("No input");
+        case Learner::Error::incomplete: return failure ("Incomplete capture");
     }
     switch (state.status)
     {
         case ProfileStatus::ready:
             if (! state.activated) return "Profile pending";
             if (! settings.denoise.enabled) return "Profile ready. Turn on Denoise";
-            return "Profile ready";
+            return "Profile ready. Adjust Amount";
         case ProfileStatus::staleHum: return "Hum changed. Relearn";
         case ProfileStatus::wrongRate: return "Sample rate mismatch";
         case ProfileStatus::wrongLayout: return "Channel mismatch";
@@ -318,13 +328,20 @@ void Body::tick (double seconds)
         view.setDescription (description);
     const bool failed = state.rejected || state.capture.error != Learner::Error::none;
     const bool stored = state.status != ProfileStatus::empty;
+    const String clearLabel = ! stored && failed ? "Dismiss" : "Clear Profile";
+    const bool relabel = clear.getButtonText() != clearLabel;
+    if (relabel)
+    {
+        clear.setButtonText (clearLabel);
+        clear.setTitle (clearLabel);
+    }
     clear.setEnabled (stored || failed);
     const String clearAction = ! stored ? (failed ? "Dismiss the failed capture. Press Learn to try again." : "No saved profile to clear.")
                              : failed ? "Remove the previous profile. To keep it and retry, press Learn instead."
                                       : "Remove the saved profile. Undo restores it.";
     staple::setHelp (clear, clearAction);
     clear.setDescription (clearAction);
-    clear.setVisible (! capturing());
+    clear.setVisible (! capturing() && (stored || failed));
     listen.setEnabled (! bypass);
     listen.setToggleState (owner.listeningRemoved(), dontSendNotification);
     const auto action = listen.getToggleState() ? "Stop Listening" : "Listen Removed";
@@ -333,13 +350,15 @@ void Body::tick (double seconds)
         listen.setButtonText (action);
         listen.setTitle (action);
     }
-    staple::setHelp (listen, bypass ? "Turn off bypass to hear the removed signal."
+    const String listenAction = bypass ? "Turn off bypass to hear the removed signal."
                              : listen.getToggleState() ? "Hearing only what was removed. Mix is ignored. Click again for normal output."
-                             : "Hear what processing removes, including Hum phase changes. Mix is ignored.");
+                             : "Hear what processing removes, including Hum phase changes. Mix is ignored.";
+    staple::setHelp (listen, listenAction);
+    listen.setDescription (listenAction);
     outputLabel.setText (listen.getToggleState() ? "Removed" : "Out");
     output->setTitle (listen.getToggleState() ? "Removed dBFS" : "Output dBFS");
     controls.update (state);
-    if (wasCapturing != capturing() || oldChannels != state.channels)
+    if (relabel || wasCapturing != capturing() || oldChannels != state.channels)
         resized();
     repaint();
 }
@@ -372,7 +391,8 @@ void Body::paint (Graphics& g)
 {
     const int w = getWidth();
     const int legend = std::max (426, w / 2 - 9);
-    const bool ready = state.status == ProfileStatus::ready && statusText() == "Profile ready";
+    const auto status = statusText();
+    const bool ready = status.startsWith ("Profile ready");
     g.setFont (staple::font (staple::tokens::size::fs4, staple::Weight::semiBold));
     g.setColour (ready ? anSc : text1);
     if (capturing())
@@ -389,13 +409,8 @@ void Body::paint (Graphics& g)
     }
     else
     {
-        g.drawText (statusText(), clear.getRight() + 12, 5, legend - clear.getRight() - 19, 26, Justification::centredLeft);
-        if (ready)
-        {
-            g.setFont (staple::labelFont());
-            g.setColour (text3);
-            g.drawText ("3.0 s", clear.getRight() + 121, 5, 70, 26, Justification::centredLeft);
-        }
+        const int left = (clear.isVisible() ? clear : learn).getRight() + 12;
+        g.drawFittedText (status, left, 5, legend - left - 7, 26, Justification::centredLeft, 1);
     }
     g.setFont (staple::labelFont());
     g.setColour (text2);

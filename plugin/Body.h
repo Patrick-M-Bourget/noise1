@@ -68,7 +68,7 @@ private:
     std::unique_ptr<plugkit::ui::PeakMeter> input, output;
     plugkit::ui::MeterLabel inputLabel { "In" }, outputLabel { "Out" };
     plugkit::ui::NoiseView view;
-    staple::PillButton learn { "Learn" }, clear { "Clear" }, listen { "Listen Removed" };
+    staple::PillButton learn { "Learn" }, clear { "Clear Profile" }, listen { "Listen Removed" };
     Controls controls;
     PluginProcessor::Display state;
     bool capturing() const;
