@@ -197,7 +197,6 @@ Body::Body (PluginProcessor& p)
     listen.setCompact (staple::Icon::headphones);
     listen.setClickingTogglesState (true);
     listen.onClick = [this] { owner.setListenRemoved (listen.getToggleState()); tick (0); };
-    staple::setHelp (clear, "Remove the saved profile and cancel capture.");
 }
 
 void Body::makeMeters (int channels)
@@ -308,9 +307,7 @@ void Body::tick (double seconds)
                                              : "Capture three seconds of noise alone. Success replaces the previous profile.");
     const auto status = statusText();
     learn.setDescription (capturing() ? status + " " + valueText::percent (progress() * 100)
-                                    : live && ! bypass && ! owner.qualityPending() && ! state.settling
-                                          ? String ("Learn needs Monitor or Studio")
-                                          : status);
+                                      : learn.isEnabled() ? status : staple::helpTextOf (learn));
     juce::String description = "Input in dBFS, 20 Hz to 20 kHz";
     if (status.isNotEmpty()) description += ". " + status;
     if (view.harmonics())
@@ -319,7 +316,14 @@ void Body::tick (double seconds)
         description += ". Confidence " + valueText::percent (*certainty * 100);
     if (view.getDescription() != description)
         view.setDescription (description);
-    clear.setEnabled (state.status != ProfileStatus::empty || state.capture.error != Learner::Error::none);
+    const bool failed = state.rejected || state.capture.error != Learner::Error::none;
+    const bool stored = state.status != ProfileStatus::empty;
+    clear.setEnabled (stored || failed);
+    const String clearAction = ! stored ? (failed ? "Dismiss the failed capture. Press Learn to try again." : "No saved profile to clear.")
+                             : failed ? "Remove the previous profile. To keep it and retry, press Learn instead."
+                                      : "Remove the saved profile. Undo restores it.";
+    staple::setHelp (clear, clearAction);
+    clear.setDescription (clearAction);
     clear.setVisible (! capturing());
     listen.setEnabled (! bypass);
     listen.setToggleState (owner.listeningRemoved(), dontSendNotification);

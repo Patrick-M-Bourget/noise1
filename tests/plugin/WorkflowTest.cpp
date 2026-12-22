@@ -115,6 +115,30 @@ void key (Host& host, juce::Button& button)
     host.settle (160);
 }
 
+TEST_CASE ("Profile workflow distinguishes a failed first Learn from a failed replacement")
+{
+    Host host;
+    auto& p = host.processor;
+    Stream stream;
+    p.requestQuality (Quality::monitor);
+    p.prepareToPlay (48000, 512);
+    auto& clear = host.showing<staple::PillButton> ("Clear");
+    REQUIRE (p.learn());
+    stream.play (p, 144000, 0);
+    host.settle (180);
+    CHECK (clear.isEnabled());
+    CHECK (clear.getDescription().contains ("Dismiss"));
+    REQUIRE (p.learn());
+    stream.play (p, 144000);
+    REQUIRE (p.display().status == ProfileStatus::ready);
+    REQUIRE (p.learn());
+    stream.play (p, 144000, 0);
+    host.settle (180);
+    CHECK (clear.getDescription().contains ("previous profile"));
+    CHECK (clear.getDescription() == staple::helpTextOf (clear));
+    CHECK (p.display().status == ProfileStatus::ready);
+}
+
 TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the processor")
 {
     Host host;
