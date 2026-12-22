@@ -30,14 +30,22 @@ Footer::Footer (PluginProcessor& p)
           history.beginTransaction();
           p.requestQuality (Quality (i));
           history.endTransaction();
-      }, &p.session().editHistory())
+      }, &p.session().editHistory()),
+      algorithm (*p.parameterState().getParameter ("denoise_algorithm"), p.session().editHistory(), "Algorithm",
+                 { .available = [&p] {
+                     const auto state = p.display();
+                     return p.heldSettings().denoise.enabled && state.activated
+                         && (state.status == ProfileStatus::ready || state.status == ProfileStatus::staleHum);
+                 } })
 {
     latency.setFont (staple::labelFont());
     latency.setColour (juce::Label::textColourId, staple::tokens::colour::text2);
     latency.setTitle ("Prepared latency");
     staple::setHelp (quality.chip(), "Live has no delay. Monitor and Studio enable Learn. Changes apply when the host prepares audio.", "Quality");
     addLeft (quality);
-    addLeft (latency, [] { return 245; });
+    addLeft (latency, [this] { return staple::textWidth (latency.getFont(), latency.getText()) + 12; });
+    addLeft (algorithm);
+    staple::setHelp (algorithm.chip(), "Choose Wiener filtering or spectral subtraction for a learned profile.", "Algorithm");
     refresh();
 }
 
@@ -49,8 +57,9 @@ bool Footer::tickItems (const Reading&)
                                            : juce::String ("Awaiting prepare");
     if (owner.qualityPending())
         text = qualityNames[int (active)] + " " + text + "  /  " + qualityNames[int (owner.requestedQuality())] + " pending";
+    if (latency.getText() == text) return false;
     latency.setText (text, juce::dontSendNotification);
-    return false;
+    return true;
 }
 
 PluginEditor::PluginEditor (PluginProcessor& p)

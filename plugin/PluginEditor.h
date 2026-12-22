@@ -21,7 +21,7 @@ public:
 private:
     PluginProcessor& owner;
     juce::Label latency;
-    plugkit::ui::FooterSelector quality;
+    plugkit::ui::FooterSelector quality, algorithm;
 };
 
 class Body;
