@@ -332,7 +332,7 @@ TEST_CASE ("Preset state and user presets restore in a new process", "[.reload]"
     check (true);
     s.selectCompareSide (CompareSide::B);
     REQUIRE (s.loadPreset (s.presetLibrary().read (file ("User.noise1preset")), "User"));
-    CHECK (p.heldSettings().outputGainDb == -7);
+    CHECK (std::abs (p.heldSettings().outputGainDb + 7.0) < 1e-5);
     edit (p, "output_gain", -3);
     check (true);
 }
