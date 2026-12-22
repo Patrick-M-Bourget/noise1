@@ -196,6 +196,21 @@ TEST_CASE ("Noise engine learns exactly the post-hum signal despite active denoi
     CHECK (p->humFingerprint != 0);
     CHECK (p->profileDb == learner.pending()->profileDb);
     CHECK (data != expected);
+    const auto saved = engine.saveProfile();
+    const int initialTail = engine.flushSamples();
+    s.hum.q = 2;
+    engine.setSettings (s);
+    CHECK (engine.profileStatus() == ProfileStatus::staleHum);
+    CHECK (engine.flushSamples() == initialTail);
+    silence.resize (9600);
+    play (engine, silence);
+    CHECK (engine.flushSamples() < initialTail);
+    CHECK (engine.saveProfile() == saved);
+    s.hum.q = 12;
+    engine.setSettings (s);
+    play (engine, silence);
+    CHECK (engine.profileStatus() == ProfileStatus::ready);
+    CHECK (engine.saveProfile() == saved);
 }
 
 TEST_CASE ("Noise engine restores P5 exactly, keeps incompatible data inactive and clears corrupt sessions")
@@ -262,7 +277,7 @@ TEST_CASE ("Noise engine restores P5 exactly, keeps incompatible data inactive a
     }
 }
 
-TEST_CASE ("Noise engine cancels Learn on configuration change and defers detector rebuilds")
+TEST_CASE ("Noise engine cancels Learn on configuration change and retunes the detector without preparation")
 {
     Engine engine;
     Settings s;
@@ -286,15 +301,17 @@ TEST_CASE ("Noise engine cancels Learn on configuration change and defers detect
     engine.setSettings (s);
     const auto count = guard.allocations();
     CHECK (count == 0);
-    CHECK (engine.reconfigurationPending());
+    CHECK_FALSE (engine.reconfigurationPending());
+    CHECK (engine.humTransitioning());
     CHECK (engine.humConfidence() > 0.5);
     CHECK (engine.learnReadout().state == NoiseProfileLearner::State::empty);
     CHECK_FALSE (engine.beginLearn (48000, 2));
-    engine.prepare (48000, 64, 1);
-    CHECK_FALSE (engine.reconfigurationPending());
-    CHECK (engine.position() == 0);
-    CHECK (engine.humConfidence() == 0);
-    REQUIRE (engine.beginLearn (1, 3));
+    data = tone (48000, 50);
+    play (engine, data);
+    CHECK_FALSE (engine.humTransitioning());
+    CHECK (engine.position() == 96000);
+    CHECK (engine.humConfidence() > 0.5);
+    REQUIRE (engine.beginLearn (engine.position(), 3));
     s.globalBypass = true;
     engine.setSettings (s);
     play (engine, data);
@@ -338,8 +355,12 @@ TEST_CASE ("Noise engine preserves the run grid with active stages and sample-ti
                 s.denoise.amount = 0.8;
                 s.expand.thresholdDb = -20;
                 s.mix = 0.65;
+                s.hum.frequencyHz = end == 9011 ? 50 : 55;
                 if (end == 9753)
+                {
+                    s.hum.harmonics = 32;
                     s.hum.mode = HumMode::gated;
+                }
                 engine.setSettings (s);
             }
             const auto allocations = guard.allocations();
@@ -533,4 +554,80 @@ TEST_CASE ("Noise engine leaves expansion alone when spectral correction is abse
         CHECK (bool (reference == render (true, 0, true)));
         CHECK (bool (reference != render (true, 1, true)));
     }
+}
+
+TEST_CASE ("Live Hum retunes every mode without allocating and coalesces rapid structural edits")
+{
+    for (auto mode : { HumMode::fixed, HumMode::gated, HumMode::adaptive })
+    {
+        Settings s;
+        s.hum.mode = mode;
+        s.hum.frequencyHz = 60;
+        s.hum.harmonics = 1;
+        Engine engine;
+        engine.setSettings (s);
+        engine.prepare (48000, 64, 1);
+        auto data = tone (96000, 50);
+        plugkit::test::AllocationGuard guard;
+        for (int i = 0; i < 20; ++i)
+        {
+            s.hum.frequencyHz = 69 - i;
+            s.hum.harmonics = 32 - i;
+            s.hum.depthDb = 40;
+            s.hum.q = 8;
+            s.hum.gateFloorDb = -20;
+            s.hum.hysteresisDb = 6;
+            engine.setSettings (s);
+            auto* p = data.data() + i * 127;
+            engine.process (&p, 1, 127);
+        }
+        auto* p = data.data() + 2540;
+        engine.process (&p, 1, 96000 - 2540);
+        const auto allocations = guard.allocations();
+        CAPTURE (static_cast<int> (mode));
+        CHECK (allocations == 0);
+        CHECK_FALSE (engine.humTransitioning());
+        auto h = engine.soundingHum();
+        CHECK (std::abs (h.frequencyHz - 50) < 1.0);
+        h.frequencyHz = s.hum.frequencyHz;
+        CHECK (h == s.hum);
+        CHECK (std::all_of (data.begin(), data.end(), [] (float v) { return std::isfinite (v); }));
+        CHECK (engine.latencySamples() == 0);
+        if (mode == HumMode::fixed)
+            CHECK (std::all_of (data.end() - 4800, data.end(), [] (float v) { return std::abs (v) < 0.005f; }));
+    }
+}
+
+TEST_CASE ("Live Hum level edits keep adaptive tracking locked, even during a continuous sweep")
+{
+    Settings s;
+    s.hum.mode = HumMode::adaptive;
+    Engine engine;
+    engine.setSettings (s);
+    engine.prepare (48000, 64, 1);
+    auto data = tone (96000, 50);
+    auto* first = data.data();
+    engine.process (&first, 1, 48000);
+    REQUIRE (engine.humConfidence() > 0.5);
+    double lowest = 1;
+    plugkit::test::AllocationGuard guard;
+    for (int i = 0; i < 750; ++i)
+    {
+        s.hum.depthDb = 24 + 0.02 * i;
+        s.hum.q = 12 + 0.01 * i;
+        s.hum.hysteresisDb = 3 + 0.005 * i;
+        engine.setSettings (s);
+        auto* p = data.data() + 48000 + i * 64;
+        engine.process (&p, 1, 64);
+        lowest = std::min (lowest, engine.humConfidence());
+    }
+    const auto allocations = guard.allocations();
+    CHECK (allocations == 0);
+    CHECK (lowest > 0.5);
+    // A retained confidence value alone isn't enough. The tracked 50 Hz
+    // tone (0.2 peak) must remain suppressed as the notch changes.
+    float peak = 0;
+    for (int i = 48000; i < 96000; ++i) peak = std::max (peak, std::abs (data[i]));
+    CHECK (peak < 0.08f);
+    CHECK (std::abs (engine.soundingHum().frequencyHz - 50) < 1.0);
 }

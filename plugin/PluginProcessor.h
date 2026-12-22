@@ -37,14 +37,14 @@ public:
         Learner::Readout capture;
         Hum hum;
         double confidence = -1;
-        bool pending = false, bypassed = false, rejected = false;
+        bool bypassed = false, rejected = false, settling = false;
         std::uint64_t command = 0;
     };
     struct Display : Reading
     {
         ProfileStatus status = ProfileStatus::empty;
         std::optional<plugkit::dynamics::NoiseProfile> profile;
-        bool activated = false;
+        bool activated = false, pending = false;
         int channels = 0;
         double rate = 0;
     };
@@ -157,7 +157,7 @@ private:
     plugkit::ui::Session sessionState;
     // The Settings last handed to the Engine, on the audio thread only.
     Settings publishedSettings;
-    Hum preparedBank;
+    double requestedTail = 0;
     // Only prepareToPlay publishes the actual latency.
     plugkit::ui::LatencyReporter latency { *this };
 

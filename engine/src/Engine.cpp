@@ -145,17 +145,111 @@ struct Engine::Stream
     Id clock = 0, latestLearn = 0;
     std::optional<Id> start;
     std::atomic<Id> sessionBarrier { 0 }, humId { 0 };
-    Hum preparedHum;
-    HumMode mode, target;
-    // A prepared, silent copy of each bank. Restoring into identically sized
-    // vectors avoids rebuilding detectors and resizing adaptive history on a seek.
-    struct Banks
+    // Only the silent slot is retuned. The audible slot keeps its filter
+    // history until the fade finishes. Neither slot moves or resizes.
+    struct Bank
     {
+        Hum settings;
+        // Mirror the stages' nominal depth glide for tail and capture timing.
+        // Actual per-harmonic engagement remains internal to the detector.
+        plugkit::Smoother q, depth;
         DeHumStage fixed;
         GatedDeHumStage gated;
         AdaptiveDeHumStage adaptive;
+
+        void prepare (double sampleRate, int count)
+        {
+            q.configure (plugkit::glideTimeConstantSeconds * sampleRate, 1.0e-4);
+            depth.configure (plugkit::glideTimeConstantSeconds * sampleRate, 1.0e-4);
+            fixed.prepare (sampleRate, count);
+            gated.prepare (sampleRate, count);
+            adaptive.prepare (sampleRate, count);
+        }
+
+        void retune (const Hum& h)
+        {
+            settings = h;
+            q.reset (h.q);
+            depth.reset (h.depthDb);
+            switch (h.mode)
+            {
+                case HumMode::off: break;
+                case HumMode::fixed:
+                    fixed.retune ({ true, h.frequencyHz, h.harmonics, h.depthDb, h.q });
+                    break;
+                case HumMode::gated:
+                    gated.retune ({ true, h.frequencyHz, h.harmonics, h.depthDb, h.q, h.gateFloorDb, h.hysteresisDb });
+                    break;
+                case HumMode::adaptive:
+                    adaptive.retune ({ true, h.frequencyHz, 30, 120, h.harmonics, h.depthDb, h.q, h.hysteresisDb });
+                    break;
+            }
+        }
+
+        bool canAdjust (const Hum& h) const
+        {
+            return h.mode == settings.mode && h.harmonics == settings.harmonics
+                && std::bit_cast<Id> (h.frequencyHz) == std::bit_cast<Id> (settings.frequencyHz);
+        }
+
+        void adjust (const Hum& h)
+        {
+            // Keep filter histories, adaptive scan windows and detector envelopes
+            // intact when a knob moves without changing the bank's topology.
+            if (settings == h && q.isSettled()) return;
+            q.setTarget (h.q);
+            q.skip (plugkit::runSamples);
+            depth.setTarget (h.depthDb);
+            settings = h;
+            switch (h.mode)
+            {
+                case HumMode::off: break;
+                case HumMode::fixed:
+                    fixed.setSettings ({ true, h.frequencyHz, h.harmonics, h.depthDb, q.value() });
+                    break;
+                case HumMode::gated:
+                    gated.updateControls ({ true, h.frequencyHz, h.harmonics, h.depthDb, q.value(), h.gateFloorDb, h.hysteresisDb });
+                    break;
+                case HumMode::adaptive:
+                    adaptive.updateControls ({ true, h.frequencyHz, 30, 120, h.harmonics, h.depthDb, q.value(), h.hysteresisDb });
+                    break;
+            }
+        }
+
+        Hum audible() const
+        {
+            auto h = settings;
+            h.q = q.value();
+            h.depthDb = depth.value();
+            return h;
+        }
+
+        void startRun()
+        {
+            depth.skip (plugkit::runSamples);
+            switch (settings.mode)
+            {
+                case HumMode::off: break;
+                case HumMode::fixed: fixed.startRun(); break;
+                case HumMode::gated: gated.startRun(); break;
+                case HumMode::adaptive: adaptive.startRun(); break;
+            }
+        }
+
+        void process (plugkit::AudioBlock piece)
+        {
+            switch (settings.mode)
+            {
+                case HumMode::off: break;
+                case HumMode::fixed: fixed.process (piece); break;
+                case HumMode::gated: gated.process (piece); break;
+                case HumMode::adaptive: adaptive.process (piece); break;
+            }
+        }
     };
-    Banks banks, silent;
+    Bank slots[2];
+    Bank *active = &slots[0], *incoming = &slots[1];
+    bool fading = false;
     bool removed = false;
     NoiseProfileLearner learner;
     // The control side needs a persistable measurement even if playback stops
@@ -182,17 +276,11 @@ struct Engine::Stream
 
     Stream (double sampleRate, int count, const Settings& s)
         : rate (sampleRate), channels (count), latency (latencySamplesFor (s, rate)),
-          preparedHum (s.hum), mode (s.hum.mode), target (mode), preservation (rate)
+          preservation (rate)
     {
-        const auto& h = preparedHum;
-        humId = fingerprint (h);
-        banks.fixed.prepare (rate, count);
-        banks.gated.prepare (rate, count);
-        banks.adaptive.prepare (rate, count);
-        banks.fixed.setSettings ({ true, h.frequencyHz, h.harmonics, h.depthDb, h.q }, true);
-        banks.gated.setSettings ({ true, h.frequencyHz, h.harmonics, h.depthDb, h.q, h.gateFloorDb, h.hysteresisDb }, true);
-        banks.adaptive.setSettings ({ true, h.frequencyHz, 30, 120, h.harmonics, h.depthDb, h.q, h.hysteresisDb }, true);
-        silent = banks;
+        humId = fingerprint (s.hum);
+        for (auto& slot : slots) slot.prepare (rate, count);
+        active->retune (s.hum);
         if (latency)
         {
             referenceDelay.prepare (count, latency);
@@ -211,7 +299,8 @@ struct Engine::Stream
         applyTrims (s, true);
         configure (mix, rate, std::clamp (s.mix, 0.0, 1.0));
         configure (bypass, rate, s.globalBypass ? 1.0 : 0.0);
-        configure (transition, rate, 0);
+        // Settle in about 50 ms. Bound the time a rapid edit waits for an idle slot.
+        transition.configure (0.003 * rate, 1.0e-6);
     }
 
     void setDenoise (const Denoise& d)
@@ -228,8 +317,8 @@ struct Engine::Stream
         dryDelay.clear();
         if (latency) referenceDelay.clear();
         preservation = Preservation (rate);
-        banks = silent;
-        mode = target = s.hum.mode;
+        active->retune (s.hum);
+        fading = false;
         transition.reset (0);
         bypassDelay.clear();
         compensation.reset (0);
@@ -275,32 +364,34 @@ struct Engine::Stream
     float scratch[2][NoiseProfile::maxWindow] {};
     float* drain[2] { scratch[0], scratch[1] };
 
-    void startRun (HumMode requested)
+    void startRun (const Hum& requested)
     {
-        // Complete the current crossfade before starting another, even under rapid automation.
-        if (mode != target && transition.isSettled())
-            mode = target;
-        if (mode == target && mode != requested)
+        if (fading && transition.isSettled())
         {
-            target = requested;
-            transition.reset (0);
-            transition.setTarget (1);
+            std::swap (active, incoming);
+            fading = false;
         }
-        if (mode == HumMode::fixed || target == HumMode::fixed) banks.fixed.startRun();
-        if (mode == HumMode::gated || target == HumMode::gated) banks.gated.startRun();
-        if (mode == HumMode::adaptive || target == HumMode::adaptive) banks.adaptive.startRun();
+        // Coalesce automation while both slots are in use. Never fade to
+        // an intermediate setting that has already been superseded.
+        if (! fading)
+        {
+            if (requested.mode == HumMode::off && active->settings.mode == HumMode::off)
+            {
+                if (active->settings != requested) active->retune (requested);
+            }
+            else if (active->canAdjust (requested))
+                active->adjust (requested);
+            else
+            {
+                incoming->retune (requested);
+                fading = true;
+                transition.reset (0);
+                transition.setTarget (1);
+            }
+        }
+        active->startRun();
+        if (fading) incoming->startRun();
         gate.startRun();
-    }
-
-    void hum (HumMode selected, plugkit::AudioBlock piece)
-    {
-        switch (selected)
-        {
-            case HumMode::off: break;
-            case HumMode::fixed: banks.fixed.process (piece); break;
-            case HumMode::gated: banks.gated.process (piece); break;
-            case HumMode::adaptive: banks.adaptive.process (piece); break;
-        }
     }
 
     void process (plugkit::AudioBlock piece, plugkit::MeanTap& tap, InputMonitor* meter, bool measure)
@@ -339,14 +430,14 @@ struct Engine::Stream
             dryDelay.process (aligned);
         if (measure)
             compensation.measureInput ({ aligned.channels, channels, piece.numSamples });
-        if (mode == target)
-            hum (mode, piece);
+        if (! fading)
+            active->process (piece);
         else
         {
-            auto incoming = next.copy (piece);
-            hum (mode, piece);
-            hum (target, incoming);
-            plugkit::crossfade (transition, piece, { incoming.channels, channels, piece.numSamples });
+            auto other = next.copy (piece);
+            active->process (piece);
+            incoming->process (other);
+            plugkit::crossfade (transition, piece, { other.channels, channels, piece.numSamples });
         }
         if (latency)
         {
@@ -452,15 +543,22 @@ void Engine::setSettings (const Settings& s)
         stream->applyTrims (s, false);
         stream->bypass.setTarget (s.globalBypass ? 1.0 : 0.0);
         stream->mix.setTarget (std::clamp (s.mix, 0.0, 1.0));
-        stream->preparedHum.mode = s.hum.mode;
-        stream->humId = fingerprint (stream->preparedHum);
+        stream->humId = fingerprint (s.hum);
     }
     current = s;
 }
 
 bool Engine::reconfigurationPending() const
 {
-    return stream && (current.hum != stream->preparedHum || latencySamplesFor (current, stream->rate) != stream->latency);
+    return stream && latencySamplesFor (current, stream->rate) != stream->latency;
+}
+
+bool Engine::humTransitioning() const
+{
+    if (! stream) return false;
+    const auto& active = stream->active->settings;
+    return stream->fading || ! stream->active->q.isSettled() || ! stream->active->depth.isSettled()
+        || (active != current.hum && (active.mode != HumMode::off || current.hum.mode != HumMode::off));
 }
 
 void Engine::setListenRemoved (bool listen)
@@ -498,13 +596,13 @@ int Engine::flushSamples() const
     if (! stream)
         return 0;
     auto active = current;
-    active.hum = stream->preparedHum;
     active.quality = stream->latency == 0 ? Quality::live : stream->latency == 1024 ? Quality::monitor : Quality::studio;
     // A bank fading out can still emit samples even after Hum is set to Off.
     double tail = tailSecondsFor (active, stream->rate);
-    for (auto mode : { stream->mode, stream->target })
+    for (auto* bank : { stream->active, stream->fading ? stream->incoming : nullptr })
     {
-        active.hum.mode = mode;
+        if (! bank) continue;
+        active.hum = bank->audible();
         tail = std::max (tail, tailSecondsFor (active, stream->rate));
     }
     return stream->latency + static_cast<int> (std::ceil (tail * stream->rate));
@@ -534,27 +632,25 @@ Id Engine::position() const { return stream ? stream->clock : 0; }
 
 Hum Engine::soundingHum() const
 {
-    Hum h;
-    if (stream && stream->target == stream->mode)
-    {
-        h = stream->preparedHum;
-        h.mode = stream->mode;
-        if (h.mode == HumMode::adaptive)
-            h.frequencyHz = stream->banks.adaptive.bankReadout().trackedFundamentalHz;
-    }
+    if (! stream) return {};
+    const auto& bank = stream->fading ? *stream->incoming : *stream->active;
+    auto h = bank.audible();
+    if (h.mode == HumMode::adaptive)
+        h.frequencyHz = bank.adaptive.bankReadout().trackedFundamentalHz;
     return h;
 }
 
 double Engine::humConfidence() const
 {
-    return stream && stream->mode == HumMode::adaptive && stream->target == stream->mode
-        ? stream->banks.adaptive.bankReadout().confidence : -1.0;
+    if (! stream) return -1.0;
+    const auto& bank = stream->fading ? *stream->incoming : *stream->active;
+    return bank.settings.mode == HumMode::adaptive ? bank.adaptive.bankReadout().confidence : -1.0;
 }
 
 bool Engine::beginLearn (Id at, Id generation)
 {
     if (! stream || ! stream->exchange || current.globalBypass || reconfigurationPending()
-        || stream->mode != current.hum.mode || stream->target != stream->mode
+        || humTransitioning()
         || at < position() || generation <= stream->latestLearn || generation <= stream->sessionBarrier.load())
         return false;
     cancelLearn();
@@ -692,7 +788,7 @@ void Engine::process (float* const* channels, int count, int samples, InputMonit
         const int phase = static_cast<int> (s.clock % plugkit::runSamples);
         if (phase == 0)
         {
-            s.startRun (current.hum.mode);
+            s.startRun (current.hum);
             s.applyTrims (current, false);
         }
         int n = std::min (samples - offset, plugkit::runSamples - phase);

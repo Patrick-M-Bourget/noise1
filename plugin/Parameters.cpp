@@ -8,19 +8,18 @@ using namespace plugkit::ui::parameterTable;
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
-    // Keep the original two host indices. Hum bank dimensions and detector
-    // settings wait for prepare. Only mode and power crossfade in playback.
+    // Keep all existing host IDs, indices and ranges. Hum retunes during playback.
     addTo (layout, {
         Float { outputGainId, "Output Gain", linear (parameterRanges::outputGain), 0, fixedText (2, "dB") },
         Bool { globalBypassId, "Global Bypass" },
         Bool { "hum_enabled", "Hum" },
         Choice { "hum_mode", "Hum mode", { "Static", "Gated", "Adaptive" } },
-        Float { "hum_frequency", "Frequency", stepped (40, 100, 1), 60, fixedText (0, "Hz").withAutomatable (false) },
-        Float { "hum_depth", "Depth", stepped (0, 48, 1), 24, fixedText (0, "dB").withAutomatable (false) },
-        Float { "hum_harmonics", "Harmonics", stepped (1, 32, 1), 8, fixedText (0, "").withAutomatable (false) },
-        Float { "hum_q", "Q", stepped (2, 60, 0.1), 12, fixedText (1, "").withAutomatable (false) },
-        Float { "hum_gate_floor", "Gate floor", stepped (-100, -20, 1), -60, fixedText (0, "dB").withAutomatable (false) },
-        Float { "hum_hysteresis", "Hum hysteresis", stepped (0, 12, 0.1), 3, fixedText (1, "dB").withAutomatable (false) },
+        Float { "hum_frequency", "Frequency", stepped (40, 100, 1), 60, fixedText (0, "Hz") },
+        Float { "hum_depth", "Depth", stepped (0, 48, 1), 24, fixedText (0, "dB") },
+        Float { "hum_harmonics", "Harmonics", stepped (1, 32, 1), 8, fixedText (0, "") },
+        Float { "hum_q", "Q", stepped (2, 60, 0.1), 12, fixedText (1, "") },
+        Float { "hum_gate_floor", "Gate floor", stepped (-100, -20, 1), -60, fixedText (0, "dB") },
+        Float { "hum_hysteresis", "Hum hysteresis", stepped (0, 12, 0.1), 3, fixedText (1, "dB") },
         Bool { "denoise_enabled", "Denoise" },
         Choice { "denoise_algorithm", "Algorithm", { "Wiener", "Subtraction" } },
         Float { "denoise_sensitivity", "Sensitivity", stepped (-12, 12, 0.1), 0, fixedText (1, "dB") },

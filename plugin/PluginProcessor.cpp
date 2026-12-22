@@ -6,6 +6,7 @@
 #include "plugkit/NoSubnormals.h"
 #include "plugkit/ui/HostTransport.h"
 
+#include <algorithm>
 #include <limits>
 #include <sstream>
 #include <utility>
@@ -152,11 +153,10 @@ void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSampl
     channels = getMainBusNumOutputChannels();
     publishedSettings = reader.read();
     publishedSettings.quality = requestedQuality();
-    preparedBank = publishedSettings.hum;
     engine.setSettings (publishedSettings);
     engine.prepare (sampleRate, maximumExpectedSamplesPerBlock, getMainBusNumOutputChannels());
     prepared = engine.latencySamples() ? publishedSettings.quality : Quality::live;
-    tail = Engine::tailSecondsFor (heldSettings(), sampleRate);
+    tail = requestedTail = Engine::tailSecondsFor (heldSettings(), sampleRate);
     lastStart.reset();
     resetRequested = false;
     latency.reportNow (engine.latencySamples());
@@ -211,10 +211,7 @@ void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
     {
         publishedSettings = settings;
         engine.setSettings (settings);
-        auto sounding = settings;
-        sounding.hum = preparedBank;
-        sounding.hum.mode = settings.hum.mode;
-        tail = Engine::tailSecondsFor (sounding, rate.load());
+        requestedTail = Engine::tailSecondsFor (settings, rate.load());
     }
     if (discontinuity (buffer.getNumSamples()))
         engine.reset();
@@ -236,6 +233,9 @@ void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
         return c < count ? double (juce::Decibels::gainToDecibels (main.getMagnitude (c, 0, samples), -100.f)) : -100.0;
     };
     engine.process (main.getArrayOfWritePointers(), count, samples, &input);
+    // Do not shorten the reported tail while a previous bank is still audible.
+    const bool settling = engine.humTransitioning();
+    tail = settling ? std::max (tail.load(), requestedTail) : requestedTail;
     Peaks levels { juce::Decibels::gainToDecibels (input.peaks[0], -100.f),
                    juce::Decibels::gainToDecibels (input.peaks[1], -100.f), -100, -100 };
     levels.outLeft = db (0);
@@ -248,7 +248,7 @@ void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
     if (engine.learnReadout().state != Learner::State::capturing)
         finished = request;
     readings.publish ({ engine.learnReadout(), engine.soundingHum(), engine.humConfidence(),
-                        engine.reconfigurationPending(), settings.globalBypass, bool ((request & 1) && ! learning), request });
+                        settings.globalBypass, bool ((request & 1) && ! learning), settling, request });
 }
 
 bool PluginProcessor::learn()
@@ -306,6 +306,7 @@ PluginProcessor::Display PluginProcessor::display()
         }
     }
     result.status = engine.profileStatus (&result.profile, &result.activated);
+    result.pending = qualityPending();
     result.rate = rate.load();
     result.channels = channels.load();
     return result;

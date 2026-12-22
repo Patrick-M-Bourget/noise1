@@ -424,3 +424,94 @@ TEST_CASE ("Preset automation keeps the sample timeline and glides level changes
     CHECK (signal.getSample (0, 480) > 0.13f);
     CHECK (std::abs (signal.getSample (0, 8191) - 0.12559432f) < 1e-5f);
 }
+
+TEST_CASE ("Hum automation retunes the playing signal, preserves latency and settles on the last bank")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    Processor p;
+    edit (p, "hum_enabled", 1);
+    edit (p, "hum_depth", 0);
+    p.prepareToPlay (48000, 512);
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    int position = 0;
+    auto render = [&] (int blocks) {
+        for (int i = 0; i < blocks; ++i)
+        {
+            for (int j = 0; j < 512; ++j)
+            {
+                const auto sample = float (0.2 * std::sin (juce::MathConstants<double>::twoPi * position++ / 800.0));
+                for (int c = 0; c < 2; ++c) audio.setSample (c, j, sample);
+            }
+            std::size_t allocations;
+            {
+                plugkit::test::AllocationGuard guard;
+                p.processBlock (audio, midi);
+                allocations = guard.allocations();
+            }
+            REQUIRE (allocations == 0);
+        }
+        return audio.getRMSLevel (0, 0, 512);
+    };
+    REQUIRE (render (12) > 0.1f);
+    edit (p, "hum_depth", 36);
+    CHECK (render (120) < 0.01f);
+    const double longTail = p.getTailLengthSeconds();
+    edit (p, "hum_q", 3);
+    render (1);
+    CHECK (p.getTailLengthSeconds() >= longTail);
+    render (24);
+    CHECK (p.getTailLengthSeconds() < longTail);
+    edit (p, "hum_mode", 1);
+    for (int i = 0; i < 30; ++i)
+    {
+        edit (p, "hum_frequency", float (40 + i));
+        edit (p, "hum_harmonics", float (1 + i));
+        edit (p, "hum_depth", float (48 - i));
+        edit (p, "hum_q", float (4 + i));
+        edit (p, "hum_gate_floor", float (-100 + i));
+        edit (p, "hum_hysteresis", 0.2f * float (i));
+        render (1);
+    }
+    render (60);
+    CHECK (p.display().hum == p.heldSettings().hum);
+    CHECK_FALSE (p.display().settling);
+    CHECK_FALSE (p.display().pending);
+    CHECK (p.getLatencySamples() == 0);
+    for (const auto& item : p.session().presetLibrary().factoryPresets())
+        if (item.name == "Guitar Hum")
+        {
+            REQUIRE (p.session().loadPreset (item.preset, item.name));
+            render (60);
+            CHECK (p.display().hum == p.heldSettings().hum);
+            CHECK (p.display().hum.mode == HumMode::fixed);
+            return;
+        }
+    FAIL ("Missing Guitar Hum");
+}
+
+TEST_CASE ("A live Hum edit cancels replacement Learn and preserves the stored profile")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    Processor p;
+    p.requestQuality (Quality::monitor);
+    edit (p, "hum_enabled", 1);
+    p.prepareToPlay (48000, 512);
+    const auto saved = record (p, 0.02f);
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    audio.clear();
+    REQUIRE (p.learn());
+    p.processBlock (audio, midi);
+    REQUIRE (p.display().capture.state == PluginProcessor::Learner::State::capturing);
+    edit (p, "hum_frequency", 50);
+    p.processBlock (audio, midi);
+    CHECK (p.display().capture.state != PluginProcessor::Learner::State::capturing);
+    CHECK (p.display().status == ProfileStatus::staleHum);
+    CHECK (bool (profile (p) == saved));
+    edit (p, "hum_frequency", 60);
+    for (int i = 0; i < 60; ++i) p.processBlock (audio, midi);
+    CHECK (p.display().status == ProfileStatus::ready);
+    CHECK (bool (profile (p) == saved));
+    CHECK (p.getLatencySamples() == 1024);
+}
