@@ -138,6 +138,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     REQUIRE (host.press (juce::KeyPress (juce::KeyPress::downKey)));
     CHECK (quality.getButtonText() == "Monitor");
     REQUIRE (p.qualityPending());
+    CHECK (p.display().pending);
     CHECK (body.statusText() == "Waiting for host to apply Quality");
     p.session().editHistory().undo();
     CHECK (p.requestedQuality() == Quality::live);
@@ -235,13 +236,16 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     }
     stream.play (p, 512);
     host.settle (180);
-    CHECK (p.display().pending);
-    CHECK (staple::helpTextOf (live).contains ("Hum"));
-    CHECK (std::abs (host.showing<NoiseView>().fundamentalHz() - 60) < 0.01);
-    p.prepareToPlay (48000, 512);
-    stream.play (p, 512);
+    CHECK_FALSE (p.display().pending);
+    CHECK (p.display().settling);
+    auto& learn = host.showing<staple::PillButton> ("Learn");
+    CHECK_FALSE (learn.isEnabled());
+    CHECK (staple::helpTextOf (learn).contains ("Hum"));
+    stream.play (p, 24000);
     host.settle (180);
     CHECK_FALSE (p.display().pending);
+    CHECK_FALSE (p.display().settling);
+    CHECK (learn.isEnabled());
     CHECK (std::abs (host.showing<NoiseView>().fundamentalHz() - 50) < 0.01);
     key (host, host.showing<staple::SectionTab> ("Timing").face());
     for (auto name : { "Attack", "Release" })

@@ -4,7 +4,7 @@
 
 For normalized input x in [0, 1], linear controls use min + x × (max − min). Log controls use min × (max / min) ^ x. Round stepped values to the nearest step from min. A step of zero means continuous. Booleans use 0 and 1. Hum mode indexes Static, Gated and Adaptive in that order. Hum power selects Off independently. Denoise algorithm indexes Wiener and Subtraction.
 
-The six Hum bank controls wait for prepare. The host can automate Hum power and mode. The processor reads values at block boundaries. Split blocks at automation events for reproducible timing. Mix and output trim use Plugkit smoothing. Quality changes take effect on the next prepare. Learn, Cancel, Clear and Listen Removed are commands outside the parameter list.
+All eight Hum parameters support automation during playback. The original parameter IDs, indices and ranges are unchanged. The processor reads values at block boundaries. Split blocks at automation events for reproducible timing. Mix and output trim use Plugkit smoothing. Quality changes take effect on the next prepare. Learn, Cancel, Clear and Listen Removed are commands outside the parameter list.
 
 ## Version 4
 
@@ -21,7 +21,7 @@ Version 1 opens on A. Version 2 adds comparison sides. Both start with Live and 
 | Program | Use |
 | --- | --- |
 | Default | All three sections off, current output trim preserved. Prepared latency still applies. |
-| Guitar Hum | Static 60 Hz, four harmonics, 18 dB depth, Q 18. Select 50 Hz if needed and prepare again. |
+| Guitar Hum | Static 60 Hz, four harmonics, 18 dB depth, Q 18. Select 50 Hz during playback if needed. |
 | Dialogue Hiss | Wiener, 35% amount, 9 dB floor. Choose Monitor or Studio and Learn three seconds of noise alone if no compatible measurement exists. |
 | Gentle Expansion | 1.5 to 1 below −55 dB, 6 dB range, 60 ms hold and 220 ms release. |
 

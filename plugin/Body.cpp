@@ -46,9 +46,9 @@ Controls::Controls (PluginProcessor& p)
     };
     auto db = [] (double x) { return valueText::signedDb (x, { 0, true, false, false }); };
     auto ms = [] (double x) { return valueText::time (x); };
-    add ("hum_frequency", "Press 5 for 50 Hz or 6 for 60 Hz. The ring sets Q. Both apply at the next prepare.", [] (double x) { return valueText::frequency (x); });
-    add ("hum_depth", "Maximum attenuation per notch. Applies at the next prepare.", db);
-    add ("hum_harmonics", "Number of notches including the fundamental. Applies at the next prepare.",
+    add ("hum_frequency", "Press 5 for 50 Hz or 6 for 60 Hz. The ring sets Q.", [] (double x) { return valueText::frequency (x); });
+    add ("hum_depth", "Maximum attenuation per notch.", db);
+    add ("hum_harmonics", "Number of notches including the fundamental.",
          [] (double x) { return valueText::number (x).upToFirstOccurrenceOf (".", false, false); });
     add ("denoise_sensitivity", "Raise or lower the measured noise level.", [] (double x) { return valueText::signedDb (x); });
     add ("denoise_amount", "Blend the filtered signal with the denoiser input.", [] (double x) { return valueText::percent (x); });
@@ -67,7 +67,7 @@ Controls::Controls (PluginProcessor& p)
         staple::setHelp (*r, help);
         return r;
     };
-    q = ring (0, "hum_q", "Higher Q narrows each notch. Applies at the next prepare.");
+    q = ring (0, "hum_q", "Higher Q narrows each notch.");
     hysteresis = ring (7, "expand_hysteresis", "Difference between opening and closing thresholds.");
     hold = ring (12, "expand_hold", "Time to remain open before release.");
     knobs[0]->addAndMakeVisible (*q);
@@ -231,7 +231,6 @@ String Body::statusText() const
     const auto settings = owner.heldSettings();
     if (state.bypassed || settings.globalBypass) return {};
     if (owner.qualityPending()) return "Waiting for host to apply Quality";
-    if (state.pending) return "Waiting for host to apply Hum";
     if (owner.preparedQuality() == Quality::live)
     {
         if (settings.denoise.enabled) return "Denoise needs Monitor or Studio";
@@ -293,7 +292,7 @@ void Body::tick (double seconds)
     view.setHum (h.frequencyHz, h.mode == HumMode::off || h.depthDb <= 0 ? 0 : h.harmonics, state.confidence);
     const bool bypass = owner.heldSettings().globalBypass || state.bypassed;
     const bool live = owner.preparedQuality() == Quality::live;
-    learn.setEnabled (capturing() || (! live && ! bypass && ! state.pending && ! owner.qualityPending()));
+    learn.setEnabled (capturing() || (! live && ! bypass && ! state.settling && ! owner.qualityPending()));
     const String name = capturing() ? "Cancel" : "Learn";
     learn.setTitle (name);
     if (learn.getButtonText() != name)
@@ -304,12 +303,12 @@ void Body::tick (double seconds)
     staple::setHelp (learn, capturing() ? "Cancel and retain the previous measurement."
                                       : bypass ? "Turn off bypass to learn a noise profile."
                                       : owner.qualityPending() ? "Wait for the host to prepare the selected quality."
-                                      : state.pending ? "Wait for the host to apply the new Hum settings before learning."
+                                      : state.settling ? "Wait for Hum to finish changing before learning."
                                       : live ? "Choose Monitor or Studio in Quality to learn a noise profile."
                                              : "Capture three seconds of noise alone. Success replaces the previous profile.");
     const auto status = statusText();
     learn.setDescription (capturing() ? status + " " + valueText::percent (progress() * 100)
-                                    : live && ! bypass && ! owner.qualityPending() && ! state.pending
+                                    : live && ! bypass && ! owner.qualityPending() && ! state.settling
                                           ? String ("Learn needs Monitor or Studio")
                                           : status);
     juce::String description = "Input in dBFS, 20 Hz to 20 kHz";

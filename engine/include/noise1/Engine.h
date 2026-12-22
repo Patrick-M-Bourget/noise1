@@ -24,7 +24,7 @@ public:
     ~Engine();
 
     // Stopped only. Rebuild history, keep the
-    // saved profile and apply deferred detector and quality changes.
+    // saved profile and apply deferred quality changes.
     void prepare (double sampleRate, int maximumBlockSize, int numChannels);
     // Tail after the aligned last sample. flushSamples includes latency as well.
     static double tailSecondsFor (const Settings&, double sampleRate = 44100.0);
@@ -32,6 +32,8 @@ public:
     static int latencySamplesFor (const Settings&, double sampleRate);
     int latencySamples() const;
     bool reconfigurationPending() const;
+    // Render thread. Learn must wait until only one bank feeds the post-Hum tap.
+    bool humTransitioning() const;
 
     // Render thread. Commands use stream positions starting at zero after prepare or reset.
     // Split a callback at a settings or cancellation event. Learn can be scheduled
