@@ -4,6 +4,7 @@
 // them), their layout, and the Engine's Settings read from them on the audio thread.
 
 #include "noise1/Settings.h"
+#include "plugkit/ui/OutputParameters.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -26,7 +27,8 @@ public:
     Settings read() const;
 
 private:
-    std::atomic<float>* outputGain;
+    plugkit::ui::OutputParameterReader output;
+    std::atomic<float> *inputGain, *inputPan;
     std::atomic<float>* globalBypass;
     std::atomic<float>* hum_enabled;
     std::atomic<float>* hum_mode;

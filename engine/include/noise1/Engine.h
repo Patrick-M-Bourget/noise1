@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "noise1/Settings.h"
 #include <plugkit/NoiseProfileCodec.h>
 
@@ -17,6 +19,7 @@ enum class ProfileStatus { empty, invalid, live, wrongRate, wrongLayout, wrongWi
 class Engine
 {
 public:
+    double autoGainDb() const { return autoGainNow.load (std::memory_order_relaxed); }
     Engine();
     ~Engine();
 
@@ -40,7 +43,12 @@ public:
     // Overwrite a block with the response to silence. Feed flushSamples() in total.
     void flush (float* const* channels, int numChannels, int numSamples);
     const Settings& settings() const { return current; }
-    void process (float* const* channels, int numChannels, int numSamples);
+    struct InputMonitor
+    {
+        plugkit::MeanTap& spectrum;
+        float peaks[2] {};
+    };
+    void process (float* const* channels, int numChannels, int numSamples, InputMonitor* monitor = nullptr);
     std::uint64_t position() const;
     bool beginLearn (std::uint64_t at, std::uint64_t generation);
     void cancelLearn();
@@ -70,6 +78,7 @@ private:
     struct Stream;
     std::unique_ptr<Stream> stream;
     Settings current;
+    std::atomic<double> autoGainNow { 0 };
     mutable std::mutex sessionLock; // UI and host state methods only
     Bytes session;
     std::optional<Profile> decoded;

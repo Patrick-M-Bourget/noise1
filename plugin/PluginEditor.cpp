@@ -15,7 +15,7 @@ namespace
 {
 plugkit::ui::PluginFooter::Config footerConfig (PluginProcessor& p)
 {
-    return plugkit::ui::PluginFooter::Config::gainOnly (p.parameterState(), parameters::outputGainId, parameters::globalBypassId);
+    return plugkit::ui::PluginFooter::Config::standardOutput (p.parameterState(), parameters::globalBypassId, {}, [&p] { return p.autoGainDb(); });
 }
 
 const juce::StringArray qualityNames { "Live", "Monitor", "Studio" };
@@ -38,9 +38,6 @@ Footer::Footer (PluginProcessor& p)
     staple::setHelp (quality.chip(), "Live has no delay. Monitor and Studio enable Learn. Changes apply when the host prepares audio.", "Quality");
     addLeft (quality);
     addLeft (latency, [] { return 245; });
-    mix.makeDraggable ("Mix", "Drag or use arrows to balance dry and processed sound. Double-click for 100%.");
-    attachment = std::make_unique<juce::SliderParameterAttachment> (*p.parameterState().getParameter ("mix"), mix.setting());
-    addRight (mix, [] { return 105; });
     refresh();
 }
 
@@ -53,8 +50,6 @@ bool Footer::tickItems (const Reading&)
     if (owner.qualityPending())
         text = qualityNames[int (active)] + " " + text + "  /  " + qualityNames[int (owner.requestedQuality())] + " pending";
     latency.setText (text, juce::dontSendNotification);
-    mix.setButtonText ("Mix    " + valueText::percent (owner.heldSettings().mix * 100));
-    mix.setNotApplied (owner.listeningRemoved() || owner.heldSettings().globalBypass);
     return false;
 }
 

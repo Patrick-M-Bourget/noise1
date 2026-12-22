@@ -119,7 +119,6 @@ plugkit::ui::Session::Config sessionConfig (juce::File userSettingsFile, juce::F
     config.stateVersion = PluginProcessor::stateVersion;
     config.migrate = migrate;
     config.presetData = std::move (data);
-    config.mixParameterId = "mix";
     config.window = PluginProcessor::window;
     config.userSettingsFile = std::move (userSettingsFile);
     config.presetFolder = std::move (presetFolder);
@@ -232,12 +231,13 @@ void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
     }
     auto main = getBusBuffer (buffer, false, 0);
     const int count = main.getNumChannels(), samples = main.getNumSamples();
-    inputTap.push ({ main.getArrayOfReadPointers(), count, samples });
+    Engine::InputMonitor input { inputTap };
     auto db = [&] (int c) {
         return c < count ? double (juce::Decibels::gainToDecibels (main.getMagnitude (c, 0, samples), -100.f)) : -100.0;
     };
-    Peaks levels { db (0), db (1), -100, -100 };
-    engine.process (main.getArrayOfWritePointers(), count, samples);
+    engine.process (main.getArrayOfWritePointers(), count, samples, &input);
+    Peaks levels { juce::Decibels::gainToDecibels (input.peaks[0], -100.f),
+                   juce::Decibels::gainToDecibels (input.peaks[1], -100.f), -100, -100 };
     levels.outLeft = db (0);
     levels.outRight = db (1);
     peaks.push (levels);

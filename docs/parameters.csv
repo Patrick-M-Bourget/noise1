@@ -23,3 +23,9 @@ expand_hold,linear,0,250,1,40,1,ms
 expand_release,log,10,1000,0,180,1,ms
 expand_hysteresis,linear,0,12,0.1,3,1,dB
 mix,linear,0,100,1,100,1,%
+input_gain,linear,-24,24,0,0,1,dB
+input_pan,linear,-100,100,0,0,1,%
+auto_gain,bool,0,1,1,0,1,
+output_pan,linear,-100,100,0,0,1,%
+pan_mode,choice,0,1,1,0,1,
+phase_invert,bool,0,1,1,0,1,
