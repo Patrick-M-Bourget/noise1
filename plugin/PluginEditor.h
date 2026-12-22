@@ -22,8 +22,6 @@ private:
     PluginProcessor& owner;
     juce::Label latency;
     plugkit::ui::FooterSelector quality;
-    plugkit::ui::FooterReadout mix { "Mix", "Mix", "Dry and processed balance" };
-    std::unique_ptr<juce::SliderParameterAttachment> attachment;
 };
 
 class Body;

@@ -258,3 +258,24 @@ TEST_CASE ("Routing excludes flush padding from Learn and retains completed cand
     }
 }
 }
+
+TEST_CASE ("Input and output act on the aligned dry blend while bypass remains untouched")
+{
+    for (auto q : { noise1::Quality::live, noise1::Quality::monitor, noise1::Quality::studio })
+        for (bool bypass : { false, true })
+        {
+            noise1::Settings s;
+            s.quality = q;
+            s.globalBypass = bypass;
+            s.mix = 0;
+            s.inputGainDb = -6;
+            s.phaseInvert = true;
+            noise1::Engine e;
+            e.setSettings (s);
+            e.prepare (48000, 127, 1);
+            std::vector<float> audio (static_cast<std::size_t> (e.latencySamples()) + 1);
+            audio[0] = 1;
+            render (e, audio);
+            CHECK (std::abs (audio.back() - (bypass ? 1. : -std::pow (10., -0.3))) < 1.e-6);
+        }
+}

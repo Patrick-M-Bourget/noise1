@@ -1,5 +1,7 @@
 #pragma once
 
+#include "plugkit/InputStage.h"
+
 // What the Engine plays with: the settings the Plugin Shell reads from its host parameters once per block and hands to
 // the audio thread. Plain C++, as the whole Engine is.
 
@@ -58,6 +60,10 @@ struct Settings
     double outputGainDb = 0.0;
     // Global Bypass fades to aligned input. Mix and Amount are fractions.
     bool globalBypass = false;
+    double inputGainDb = 0, inputPan = 0;
+    double outputPan = 0;
+    plugkit::PanMode panMode {};
+    bool phaseInvert = false, autoGain = false;
     Quality quality = Quality::live;
     Hum hum {};
     Denoise denoise {};

@@ -54,7 +54,7 @@ TEST_CASE ("A state of another plugin's type changes nothing")
     CHECK (value (processor, noise1::parameters::outputGainId) == 3.0f);
 }
 
-TEST_CASE ("Every Factory Preset is bundled, and Default loads with Output Gain at 0 dB")
+TEST_CASE ("Every Factory Preset is bundled, and Default preserves Output Gain")
 {
     const juce::ScopedJuceInitialiser_GUI juce;
     host::TemporaryProcessor processor;
@@ -67,7 +67,7 @@ TEST_CASE ("Every Factory Preset is bundled, and Default loads with Output Gain 
     const auto found = std::find_if (factory.begin(), factory.end(), [] (const auto& preset) { return preset.name == "Default"; });
     REQUIRE (found != factory.end());
     REQUIRE (session.loadPreset (found->preset, found->name));
-    CHECK (value (processor, noise1::parameters::outputGainId) == 0.0f);
+    CHECK (value (processor, noise1::parameters::outputGainId) == 6.0f);
     CHECK (session.loadedPresetName() == "Default");
 }
 

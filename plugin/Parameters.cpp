@@ -36,12 +36,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         Float { "expand_hysteresis", "Hysteresis", stepped (0, 12, 0.1), 3, fixedText (1, "dB") },
         Float { "mix", "Mix", stepped (0, 100, 1), 100, fixedText (0, "%") }
     });
+    plugkit::ui::addInputParameters (layout);
+    // Keep the original gain range and index, append the remaining Output parameters.
+    plugkit::ui::OutputParameterIds extra;
+    extra.outputGain = {};
+    plugkit::ui::addOutputParameters (layout, extra, 2);
     return layout;
 }
 
 SettingsReader::SettingsReader (juce::AudioProcessorValueTreeState& parameters)
+    : output (parameters)
 {
-    outputGain = parameters.getRawParameterValue (outputGainId);
+    inputGain = parameters.getRawParameterValue ("input_gain");
+    inputPan = parameters.getRawParameterValue ("input_pan");
     globalBypass = parameters.getRawParameterValue (globalBypassId);
     hum_enabled = parameters.getRawParameterValue ("hum_enabled");
     hum_mode = parameters.getRawParameterValue ("hum_mode");
@@ -70,7 +77,14 @@ SettingsReader::SettingsReader (juce::AudioProcessorValueTreeState& parameters)
 Settings SettingsReader::read() const
 {
     Settings s;
-    s.outputGainDb = plainOf (outputGain);
+    const auto out = output.read();
+    s.inputGainDb = plainOf (inputGain);
+    s.inputPan = plainOf (inputPan) / 100.0;
+    s.outputGainDb = out.gainDb;
+    s.outputPan = out.pan;
+    s.panMode = out.panMode;
+    s.phaseInvert = out.phaseInvert;
+    s.autoGain = output.autoGain();
     s.globalBypass = isOn (globalBypass);
     s.hum = { isOn (hum_enabled) ? HumMode (1 + indexOf (hum_mode)) : HumMode::off,
               plainOf (hum_frequency), indexOf (hum_harmonics), plainOf (hum_depth), plainOf (hum_q),

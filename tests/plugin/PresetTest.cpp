@@ -146,7 +146,7 @@ TEST_CASE ("Preset parameter contract fixes IDs, mappings, defaults, order and a
         auto* param = dynamic_cast<juce::RangedAudioParameter*> (item);
         REQUIRE (param);
         CHECK (param->getParameterID() == row[0]);
-        CHECK (param->getVersionHint() == 1);
+        CHECK (param->getVersionHint() == (i <= lines.indexOf ("mix,linear,0,100,1,100,1,%") ? 1 : 2));
         CHECK (param->getLabel() == row[7]);
         CHECK (param->isAutomatable() == (row[6] == "1"));
         CHECK (std::abs (param->convertFrom0to1 (param->getDefaultValue()) - row[5].getDoubleValue()) < 0.0001);
@@ -332,6 +332,8 @@ TEST_CASE ("Preset state and user presets restore in a new process", "[.reload]"
     check (true);
     s.selectCompareSide (CompareSide::B);
     REQUIRE (s.loadPreset (s.presetLibrary().read (file ("User.noise1preset")), "User"));
+    CHECK (p.heldSettings().outputGainDb == -7);
+    edit (p, "output_gain", -3);
     check (true);
 }
 

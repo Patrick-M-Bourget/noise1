@@ -8,6 +8,7 @@
 #include <plugkit/GatedDeHumStage.h>
 #include <plugkit/LatestValue.h>
 #include <plugkit/NonFinite.h>
+#include <plugkit/MeasuredAutoGain.h>
 #include <plugkit/SpectralDenoiseStage.h>
 #include <plugkit/Units.h>
 
@@ -163,10 +164,21 @@ struct Engine::Stream
     std::optional<NoiseProfileExchange> exchange;
     SpectralDenoiseStage denoiser;
     GateStage gate;
-    plugkit::DelayLine dryDelay, referenceDelay;
+    plugkit::DelayLine dryDelay, referenceDelay, bypassDelay;
+    plugkit::InputStage input;
+    plugkit::OutputStage output;
+    plugkit::MeasuredAutoGain compensation;
+    double correction = 0;
+    void applyTrims (const Settings& s, bool snap)
+    {
+        input.setSettings ({ s.inputGainDb, s.inputPan }, snap);
+        correction = s.autoGain && ! removed && s.mix > 0
+                         ? std::clamp (compensation.correctionDb(), -6.0, 6.0) : 0;
+        output.setSettings ({ s.outputGainDb, s.outputPan, s.panMode, s.phaseInvert }, correction, snap);
+    }
     Preservation preservation;
     double spectralAmount {};
-    plugkit::Smoother mix, gain, bypass, transition;
+    plugkit::Smoother mix, bypass, transition;
 
     Stream (double sampleRate, int count, const Settings& s)
         : rate (sampleRate), channels (count), latency (latencySamplesFor (s, rate)),
@@ -192,7 +204,11 @@ struct Engine::Stream
         dryDelay.prepare (count, latency);
         gate.prepare (rate, count);
         gate.setSettings (gateSettings (s.expand), DetectionSource::Internal, {}, true);
-        configure (gain, rate, plugkit::decibelsToGain (s.outputGainDb));
+        bypassDelay.prepare (count, latency);
+        input.prepare (rate, count);
+        output.prepare (rate, count);
+        compensation.prepare (rate, count, count);
+        applyTrims (s, true);
         configure (mix, rate, std::clamp (s.mix, 0.0, 1.0));
         configure (bypass, rate, s.globalBypass ? 1.0 : 0.0);
         configure (transition, rate, 0);
@@ -215,7 +231,9 @@ struct Engine::Stream
         banks = silent;
         mode = target = s.hum.mode;
         transition.reset (0);
-        gain.reset (plugkit::decibelsToGain (s.outputGainDb));
+        bypassDelay.clear();
+        compensation.reset (0);
+        applyTrims (s, true);
         bypass.reset (s.globalBypass ? 1.0 : 0.0);
         mix.reset (std::clamp (s.mix, 0.0, 1.0));
 
@@ -285,7 +303,7 @@ struct Engine::Stream
         }
     }
 
-    void process (plugkit::AudioBlock piece, plugkit::MeanTap& tap)
+    void process (plugkit::AudioBlock piece, plugkit::MeanTap& tap, InputMonitor* meter, bool measure)
     {
         // Reject malformed capture input before sanitizing it for the filters.
         // A bad sample outside the final partial capture must have no effect.
@@ -304,10 +322,23 @@ struct Engine::Stream
             }
         }
         plugkit::silenceNonFinite (piece);
-        Piece dry, next;
+        Piece dry, next, original;
+        auto direct = original.copy (piece);
+        if (latency)
+            bypassDelay.process (direct);
+        input.process (piece);
+        if (meter)
+        {
+            meter->spectrum.push ({ piece.channels, channels, piece.numSamples });
+            for (int c = 0; c < channels; ++c)
+                for (int i = 0; i < piece.numSamples; ++i)
+                    meter->peaks[c] = std::max (meter->peaks[c], std::abs (piece.channels[c][i]));
+        }
         auto aligned = dry.copy (piece);
         if (latency)
             dryDelay.process (aligned);
+        if (measure)
+            compensation.measureInput ({ aligned.channels, channels, piece.numSamples });
         if (mode == target)
             hum (mode, piece);
         else
@@ -366,7 +397,7 @@ struct Engine::Stream
             gate.process (piece, nullptr);
         for (int i = 0; i < piece.numSamples; ++i)
         {
-            const auto m = mix.next(), trim = gain.next();
+            const auto m = mix.next();
             for (int c = 0; c < channels; ++c)
             {
                 auto& wet = piece.channels[c][i];
@@ -374,10 +405,13 @@ struct Engine::Stream
                     wet = preservation.restore (c, protection[i].release, next.data[c][i], wet);
                 const double drySample = aligned.channels[c][i];
                 const double monitor = removed ? drySample - wet : (1 - m) * drySample + m * wet;
-                wet = static_cast<float> (trim * monitor);
+                wet = static_cast<float> (monitor);
             }
         }
-        plugkit::crossfade (bypass, piece, { aligned.channels, channels, piece.numSamples });
+        if (measure)
+            compensation.measureOutput ({ piece.channels, channels, piece.numSamples });
+        output.process (piece);
+        plugkit::crossfade (bypass, piece, { direct.channels, channels, piece.numSamples });
         clock += static_cast<Id> (piece.numSamples);
     }
 };
@@ -391,6 +425,7 @@ void Engine::prepare (double rate, int, int channels)
         submitLearned();
     std::lock_guard lock (sessionLock);
     stream.reset();
+    autoGainNow.store (0, std::memory_order_relaxed);
     if (! NoiseProfileCodec::validFormat (rate, channels, 1024))
         return;
     captureTap.prepare (rate);
@@ -414,7 +449,7 @@ void Engine::setSettings (const Settings& s)
             stream->gate.setSettings (gateSettings (s.expand), DetectionSource::Internal, {}, false);
         if (s.denoise != current.denoise && stream->exchange)
             stream->setDenoise (s.denoise);
-        stream->gain.setTarget (plugkit::decibelsToGain (s.outputGainDb));
+        stream->applyTrims (s, false);
         stream->bypass.setTarget (s.globalBypass ? 1.0 : 0.0);
         stream->mix.setTarget (std::clamp (s.mix, 0.0, 1.0));
         stream->preparedHum.mode = s.hum.mode;
@@ -430,8 +465,11 @@ bool Engine::reconfigurationPending() const
 
 void Engine::setListenRemoved (bool listen)
 {
-    if (stream)
+    if (stream && stream->removed != (listen && ! current.globalBypass))
+    {
         stream->removed = listen && ! current.globalBypass;
+        stream->applyTrims (current, false);
+    }
 }
 
 bool Engine::listeningRemoved() const { return stream && stream->removed; }
@@ -628,7 +666,7 @@ ProfileStatus Engine::profileStatus (std::optional<Profile>* saved, bool* activa
     return p->humFingerprint == stream->humId.load() ? ProfileStatus::ready : ProfileStatus::staleHum;
 }
 
-void Engine::process (float* const* channels, int count, int samples)
+void Engine::process (float* const* channels, int count, int samples, InputMonitor* meter)
 {
     if (samples <= 0)
         return;
@@ -653,14 +691,18 @@ void Engine::process (float* const* channels, int count, int samples)
         }
         const int phase = static_cast<int> (s.clock % plugkit::runSamples);
         if (phase == 0)
+        {
             s.startRun (current.hum.mode);
+            s.applyTrims (current, false);
+        }
         int n = std::min (samples - offset, plugkit::runSamples - phase);
         if (s.start && *s.start - s.clock < static_cast<Id> (n))
             n = static_cast<int> (*s.start - s.clock);
         float* piece[] { channels[0] + offset, count == 2 ? channels[1] + offset : nullptr };
-        s.process ({ piece, count, n }, captureTap);
+        s.process ({ piece, count, n }, captureTap, meter, ! current.globalBypass && ! s.removed);
         offset += n;
     }
+    autoGainNow.store (s.correction, std::memory_order_relaxed);
 }
 
 } // namespace noise1

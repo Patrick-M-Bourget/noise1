@@ -113,6 +113,7 @@ public:
     plugkit::ui::Session& session() { return sessionState; }
     // The host parameters, which the editor's controls attach to.
     juce::AudioProcessorValueTreeState& parameterState() { return parameters; }
+    double autoGainDb() const { return engine.autoGainDb(); }
     // The Settings the host parameters hold, as the Plugin Shell hands them to the Engine. Any thread.
     Settings heldSettings() const
     {
