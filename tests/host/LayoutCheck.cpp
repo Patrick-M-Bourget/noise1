@@ -72,19 +72,23 @@ double gainDb (juce::AudioProcessor& plugin, double expectedDb)
     juce::AudioBuffer<float> buffer (std::max (plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels()), blockSize);
     juce::MidiBuffer midi;
     std::vector<double> input (static_cast<size_t> (channels)), output (static_cast<size_t> (channels));
-    for (int block = 0, n = 0; block < 64; ++block)
+    // An STFT delay shifts the sine relative to its input. Measure whole cycles
+    // so this phase shift cannot appear as a change in gain.
+    constexpr int settleBlocks = 32, measureBlocks = 30, frequency = 100;
+    static_assert ((measureBlocks * blockSize * frequency) % static_cast<int> (sampleRate) == 0);
+    for (int block = 0, n = 0; block < settleBlocks + measureBlocks; ++block)
     {
         buffer.clear();
         for (int i = 0; i < blockSize; ++i, ++n)
             for (int ch = 0; ch < channels; ++ch)
             {
-                const auto s = static_cast<float> (0.25 * std::sin (2.0 * std::numbers::pi * 100.0 * n / sampleRate + ch));
+                const auto s = static_cast<float> (0.25 * std::sin (2.0 * std::numbers::pi * frequency * n / sampleRate + ch));
                 buffer.setSample (ch, i, s);
-                if (block >= 32)
+                if (block >= settleBlocks)
                     input[static_cast<size_t> (ch)] += s * s;
             }
         plugin.processBlock (buffer, midi);
-        if (block >= 32)
+        if (block >= settleBlocks)
             for (int ch = 0; ch < channels; ++ch)
                 for (int i = 0; i < blockSize; ++i)
                     output[static_cast<size_t> (ch)] += buffer.getSample (ch, i) * buffer.getSample (ch, i);
@@ -93,6 +97,7 @@ double gainDb (juce::AudioProcessor& plugin, double expectedDb)
     for (int ch = 0; ch < channels; ++ch)
     {
         const double db = 10.0 * std::log10 (output[static_cast<size_t> (ch)] / input[static_cast<size_t> (ch)]);
+        if (! std::isfinite (db)) return db;
         if (std::abs (db - expectedDb) > std::abs (worst - expectedDb))
             worst = db;
     }

@@ -483,6 +483,13 @@ TEST_CASE ("The seven main dials keep stage power accessible and edit Harmonics 
     CHECK (host.value ("expand_range") == 16.0f);
     CHECK (host.value ("hum_depth") == depth);
     CHECK (host.value ("expand_ratio") == ratio);
+    auto& ratioDial = host.showing<staple::Knob> ("Ratio");
+    CHECK_FALSE (ratioDial.commitTypedText ("3 dB"));
+    CHECK_FALSE (ratioDial.commitTypedText ("inf"));
+    CHECK (host.value ("expand_ratio") == ratio);
+    REQUIRE (ratioDial.commitTypedText ("3:1"));
+    CHECK (host.value ("expand_ratio") == 3.0f);
+    CHECK (host.value ("expand_range") == 16.0f);
 }
 
 TEST_CASE ("Profile workflow keeps controls inside the editor at every offered scale")

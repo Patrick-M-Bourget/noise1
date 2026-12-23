@@ -96,6 +96,7 @@ Controls::Controls (PluginProcessor& p)
     humPower = powerOnDial (depth, "hum_enabled");
     auto& hz = knobs[fundamental]->knob();
     auto& attenuation = knobs[depth]->knob();
+    staple::useUnitEntry (knobs[ratio]->knob(), ":1");
     staple::useUnitEntry (hz, "Hz");
     staple::useUnitEntry (attenuation, "dB");
     staple::useUnitEntry (*q, {});
