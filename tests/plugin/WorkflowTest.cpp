@@ -187,6 +187,55 @@ TEST_CASE ("Profile workflow distinguishes a failed first Learn from a failed re
     REQUIRE (p.display().profile);
 }
 
+TEST_CASE ("Quality cannot interrupt Learn and Algorithm preserves the capture and profile")
+{
+    Host host;
+    auto& p = host.processor;
+    p.prepareToPlay (48000, 512);
+    Stream stream;
+    auto& quality = host.showing<staple::ChoiceChip> ("Quality");
+    auto& algorithm = host.showing<staple::ChoiceChip> ("Algorithm");
+    auto& history = p.session().editHistory();
+    const auto before = history.undoSteps();
+    REQUIRE (p.learn());
+    quality.pick (2); // a menu still open as Learn started
+    REQUIRE (p.requestedQuality() == Quality::monitor);
+    stream.play (p, 24000);
+    REQUIRE (host.settleUntil ([&] { return ! quality.isEnabled(); }));
+    CHECK (staple::helpTextOf (quality).contains ("Cancel"));
+    CHECK (algorithm.isEnabled());
+    quality.pick (0);
+    quality.pick (1);
+    CHECK (history.undoSteps() == before);
+    CHECK_FALSE (p.qualityPending());
+    algorithm.pick (1);
+    algorithm.pick (1);
+    REQUIRE (history.undoSteps() == before + 1);
+    history.undo();
+    CHECK (p.heldSettings().denoise.algorithm == Algorithm::wiener);
+    algorithm.pick (0);
+    REQUIRE (history.canRedo());
+    history.redo();
+    CHECK (p.heldSettings().denoise.algorithm == Algorithm::subtraction);
+    stream.play (p, 120000);
+    REQUIRE (host.settleUntil ([&] { return quality.isEnabled() && p.display().profile.has_value(); }));
+    const auto steps = history.undoSteps();
+    quality.pick (1);
+    CHECK (steps == history.undoSteps());
+    REQUIRE (p.learn());
+    REQUIRE (host.settleUntil ([&] { return ! quality.isEnabled(); }));
+    p.cancel();
+    REQUIRE (host.settleUntil ([&] { return quality.isEnabled(); }));
+    CHECK (p.display().profile.has_value());
+    CHECK (history.undoSteps() == steps);
+    quality.pick (2);
+    CHECK (p.requestedQuality() == Quality::studio);
+    CHECK (history.undoSteps() == steps + 1);
+    history.undo();
+    CHECK (p.requestedQuality() == Quality::monitor);
+    CHECK (p.display().profile.has_value());
+}
+
 TEST_CASE ("Quality changes distinguish a stored profile from an active measurement without erasing it")
 {
     Host host;

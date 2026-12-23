@@ -51,6 +51,12 @@ public:
     // Message thread. Does not give the editor a pointer into the render state.
     Display display();
     bool learn();
+    // Includes the gap between the button press and the first recorded block.
+    bool learnInProgress() const
+    {
+        const auto request = command.load();
+        return (request & 1) != 0 && request != finished.load();
+    }
     void cancel();
     void clear();
     plugkit::MeanTap inputTap;
