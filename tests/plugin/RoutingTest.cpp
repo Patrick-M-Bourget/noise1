@@ -183,11 +183,10 @@ TEST_CASE ("Host routing clears Listen Removed on either bypass, session load an
     CHECK_FALSE (p.listeningRemoved());
 }
 
-TEST_CASE ("Offline Listen Removed renders the difference and closing the editor restores the mix")
+TEST_CASE ("Listen Removed stays live while offline blocks render the mix from the first sample")
 {
     juce::ScopedJuceInitialiser_GUI gui;
     host::TemporaryProcessor p;
-    p.setNonRealtime (true);
     p.setRateAndBufferSizeDetails (48000, 800);
     auto* hum = p.parameterState().getParameter ("hum_enabled");
     REQUIRE (hum);
@@ -195,9 +194,9 @@ TEST_CASE ("Offline Listen Removed renders the difference and closing the editor
     p.prepareToPlay (48000, 800);
     juce::MidiBuffer midi;
     juce::AudioBuffer<float> block (2, 800);
-    const auto render = [&] {
-        // One period of 60 Hz per block. Let the notch settle first.
-        for (int b = 0; b < 120; ++b)
+    const auto render = [&] (int blocks = 1) {
+        // One period of 60 Hz per block.
+        for (int b = 0; b < blocks; ++b)
         {
             for (int i = 0; i < 800; ++i)
                 for (int ch = 0; ch < 2; ++ch)
@@ -207,8 +206,13 @@ TEST_CASE ("Offline Listen Removed renders the difference and closing the editor
         return block.getMagnitude (0, 0, 800);
     };
     std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
-    REQUIRE (render() < 0.1f);
+    REQUIRE (render (120) < 0.1f); // let the notch settle
     p.setListenRemoved (true);
+    REQUIRE (render() > 0.3f);
+    p.setNonRealtime (true);
+    CHECK (render() < 0.1f);
+    CHECK (p.listeningRemoved());
+    p.setNonRealtime (false);
     CHECK (render() > 0.3f);
     editor.reset();
     CHECK (render() < 0.1f);

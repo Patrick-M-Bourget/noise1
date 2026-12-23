@@ -216,7 +216,8 @@ void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
     }
     if (discontinuity (buffer.getNumSamples()))
         engine.reset();
-    engine.setListenRemoved (listeningRemoved());
+    // Offline blocks always use the programme path. Preserve the editor's live audition request.
+    engine.setListenRemoved (! isNonRealtime() && listeningRemoved());
 
     const auto request = command.load();
     if (handled != request)
