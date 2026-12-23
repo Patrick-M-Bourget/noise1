@@ -19,12 +19,15 @@ plugkit::ui::PluginFooter::Config footerConfig (PluginProcessor& p)
 }
 
 const juce::StringArray qualityNames { "Live", "Monitor", "Studio" };
+constexpr auto qualityHelp = "Live has no delay. Monitor and Studio enable Learn. Changes apply when the host prepares audio.";
 } // namespace
 
 Footer::Footer (PluginProcessor& p)
     : PluginFooter (p, p.parameterState(), p.session(), footerConfig (p)), owner (p),
       quality ("Quality", qualityNames, [&p] { return int (p.requestedQuality()); }, [&p] (int i) {
-          if (p.requestedQuality() == Quality (i))
+          // An open menu can outlive the start of a capture. Re-preparing
+          // for a new Quality cancels that recording.
+          if (p.learnInProgress() || p.requestedQuality() == Quality (i))
               return;
           auto& history = p.session().editHistory();
           history.beginTransaction();
@@ -38,7 +41,7 @@ Footer::Footer (PluginProcessor& p)
     latency.setColour (juce::Label::textColourId, staple::tokens::colour::text2);
     latency.setTitle ("Prepared latency");
     latency.setJustificationType (juce::Justification::centred);
-    staple::setHelp (quality.chip(), "Live has no delay. Monitor and Studio enable Learn. Changes apply when the host prepares audio.", "Quality");
+    staple::setHelp (quality.chip(), qualityHelp, "Quality");
     addRight (quality);
     // Keep Quality under the pointer while the host prepares the requested mode.
     const int reserved = staple::textWidth (latency.getFont(), "Using Monitor 99.9 ms");
@@ -51,6 +54,12 @@ Footer::Footer (PluginProcessor& p)
 bool Footer::tickItems (const Reading&)
 {
     using namespace plugkit::ui;
+    const bool recording = owner.learnInProgress();
+    if (quality.isEnabled() == recording)
+    {
+        quality.setEnabled (! recording);
+        staple::setHelp (quality.chip(), recording ? "Wait for Learn to finish or press Cancel before changing Quality." : qualityHelp, "Quality");
+    }
     const auto active = owner.preparedQuality();
     auto text = owner.preparedRate() > 0 ? valueText::time (1000.0 * owner.getLatencySamples() / owner.preparedRate(), { 1, 1 })
                                            : juce::String ("Awaiting prepare");
