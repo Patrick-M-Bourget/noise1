@@ -310,7 +310,89 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     CHECK_FALSE (host.showing<Controls>().drawerOpen());
 }
 
-TEST_CASE ("Local power disables matching knobs, preserves values and respects Hum mode")
+TEST_CASE ("Hum turns on with the first changed value and Undo restores both the value and power")
+{
+    Host host;
+    auto& p = host.processor;
+    p.requestQuality (Quality::live);
+    p.prepareToPlay (48000, 512);
+    auto& history = p.session().editHistory();
+    auto& frequency = host.showing<staple::Knob> ("Frequency");
+    auto& depth = host.showing<staple::Knob> ("Depth");
+    auto& q = host.showing<staple::ParameterRing> ("Q");
+    auto& harmonics = host.showing<staple::ParameterRing> ("Harmonics");
+    auto& mode = host.showing<staple::ChoiceChip> ("Hum mode");
+    host.settle();
+    const auto steps = history.undoSteps();
+    CHECK_FALSE (depth.isPowerOn());
+    CHECK_FALSE (frequency.commitTypedText ("bad"));
+    CHECK_FALSE (harmonics.commitTypedText ("bad"));
+    REQUIRE (depth.commitTypedText ("24 dB"));
+    mode.pick (0);
+    frequency.grabKeyboardFocus();
+    REQUIRE (host.settleUntil ([&] { return frequency.hasKeyboardFocus (false); }));
+    REQUIRE (host.press (juce::KeyPress ('6')));
+    CHECK_FALSE (depth.isPowerOn());
+    CHECK (history.undoSteps() == steps);
+    auto activate = [&] (const char* id, float next, auto edit) {
+        CAPTURE (id);
+        const auto saved = host.value (id);
+        edit();
+        host.settle();
+        REQUIRE (depth.isPowerOn());
+        CHECK (std::abs (host.value (id) - next) < 0.01f);
+        REQUIRE (history.undoSteps() == steps + 1);
+        history.undo();
+        host.settle();
+        CHECK_FALSE (depth.isPowerOn());
+        CHECK (std::abs (host.value (id) - saved) < 0.01f);
+        history.redo();
+        host.settle();
+        CHECK (depth.isPowerOn());
+        CHECK (std::abs (host.value (id) - next) < 0.01f);
+        history.undo();
+        host.settle();
+    };
+    activate ("hum_frequency", 50.f, [&] { REQUIRE (host.press (juce::KeyPress ('5'))); });
+    activate ("hum_frequency", 55.f, [&] { REQUIRE (frequency.commitTypedText ("55 Hz")); });
+    activate ("hum_depth", 32.f, [&] { REQUIRE (depth.commitTypedText ("32 dB")); });
+    activate ("hum_q", 16.f, [&] { REQUIRE (q.commitTypedText ("16")); });
+    activate ("hum_harmonics", 10.f, [&] { REQUIRE (harmonics.commitTypedText ("10")); });
+    activate ("hum_mode", 2.f, [&] { mode.pick (2); });
+    host.set ("hum_frequency", 52.f);
+    host.set ("hum_mode", 1.f);
+    host.settle();
+    CHECK_FALSE (depth.isPowerOn());
+    CHECK_FALSE (host.showing<staple::SectionTab> ("Detection").isEnabled());
+    CHECK (history.undoSteps() == steps);
+    CHECK (p.getLatencySamples() == 0);
+}
+
+TEST_CASE ("Activating Hum during a replacement Learn keeps the existing profile and Undo restores compatibility")
+{
+    Host host;
+    auto& p = host.processor;
+    p.prepareToPlay (48000, 512);
+    Stream stream;
+    REQUIRE (p.learn());
+    stream.play (p, 144000);
+    REQUIRE (p.display().status == ProfileStatus::ready);
+    REQUIRE (p.learn());
+    stream.play (p, 512);
+    REQUIRE (p.display().capture.state == PluginProcessor::Learner::State::capturing);
+    REQUIRE (host.showing<staple::Knob> ("Depth").commitTypedText ("12"));
+    stream.play (p, 512);
+    CHECK (p.display().capture.state != PluginProcessor::Learner::State::capturing);
+    CHECK (p.display().status == ProfileStatus::staleHum);
+    CHECK (p.display().profile.has_value());
+    p.session().editHistory().undo();
+    stream.play (p, 32000);
+    CHECK (p.display().status == ProfileStatus::ready);
+    CHECK_FALSE (p.display().pending);
+    CHECK (p.getLatencySamples() == 1024);
+}
+
+TEST_CASE ("Local power preserves values and respects Hum mode and drawer availability")
 {
     Host host;
     auto& detection = host.showing<staple::SectionTab> ("Detection");
@@ -318,9 +400,10 @@ TEST_CASE ("Local power disables matching knobs, preserves values and respects H
     auto& frequency = host.showing<staple::Knob> ("Frequency");
     auto& hum = host.showing<staple::Knob> ("Depth");
     CHECK (hum.spokenValue (hum.getValue()).endsWith ("Hum off"));
-    CHECK_FALSE (frequency.isEnabled());
+    CHECK (frequency.isEnabled());
     CHECK_FALSE (timing.isEnabled());
-    CHECK_FALSE (frequency.commitTypedText ("50"));
+    CHECK_FALSE (frequency.commitTypedText ("oops"));
+    CHECK_FALSE (hum.isPowerOn());
     key (host, hum);
     CHECK (hum.spokenValue (hum.getValue()).endsWith ("Hum on"));
     CHECK (frequency.isEnabled());
@@ -335,7 +418,7 @@ TEST_CASE ("Local power disables matching knobs, preserves values and respects H
     host.set ("hum_frequency", 50.0f);
     key (host, host.showing<staple::Knob> ("Threshold"));
     CHECK (timing.isEnabled());
-    CHECK_FALSE (frequency.isEnabled());
+    CHECK (frequency.isEnabled());
     key (host, hum);
     CHECK (frequency.getValue() == 50.0);
     host.showing<staple::ChoiceChip> ("Hum mode").pick (2);
@@ -388,7 +471,7 @@ TEST_CASE ("The seven main dials keep stage power accessible and edit Harmonics 
     }
     auto& harmonics = host.showing<staple::ParameterRing> ("Harmonics");
     auto& range = host.showing<staple::ParameterRing> ("Range");
-    CHECK_FALSE (harmonics.isEnabled());
+    CHECK (harmonics.isEnabled());
     CHECK_FALSE (range.isEnabled());
     key (host, host.showing<staple::Knob> ("Depth"));
     key (host, host.showing<staple::Knob> ("Threshold"));
