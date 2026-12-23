@@ -3,6 +3,7 @@
 #include "plugkit/ui/ValueText.h"
 #include "plugkit/ui/staple/Fonts.h"
 #include "plugkit/ui/staple/Help.h"
+#include "plugkit/ui/staple/controls/ParseValue.h"
 
 namespace noise1
 {
@@ -13,18 +14,26 @@ using Learner = PluginProcessor::Learner;
 namespace refined = staple::tokens::knob::refined;
 
 Controls::Controls (PluginProcessor& p)
-    : frequency (*p.parameterState().getParameter ("hum_frequency")),
-      amount (*p.parameterState().getParameter ("denoise_amount"), "Amount", refined::wheelCompact,
+    : amount (*p.parameterState().getParameter ("denoise_amount"), "Amount", refined::wheelCompact,
               [] (double x) { return valueText::percent (x); }, "Click power or press Space to toggle Denoise. Drag Amount or press F2 to set the blend. Learn a profile to hear it."),
       modeParameter (*p.parameterState().getParameter ("hum_mode")),
-      mode (modeParameter, p.session().editHistory(), { .available = [&p] { return p.heldSettings().hum.mode != HumMode::off; } })
+      mode (modeParameter, p.session().editHistory(), { .choose = [this, &p] (int choice) {
+          if (choice == staple::choiceOf (modeParameter)) return;
+          auto* enabled = p.parameterState().getParameter ("hum_enabled");
+          const NewValue value { &modeParameter, modeParameter.convertTo0to1 (static_cast<float> (choice)) };
+          auto& history = p.session().editHistory();
+          if (enabled->getValue() < 0.5f)
+              history.setAsOneEdit ({ value, { enabled, 1.f } });
+          else
+              history.setAsOneEdit ({ value });
+      } })
 {
     addAndMakeVisible (strip);
     amount.setLook (staple::Knob::Look::refined);
     addAndMakeVisible (amount);
     setInterceptsMouseClicks (false, true);
     addAndMakeVisible (mode);
-    staple::setHelp (mode, "Static uses fixed notches. Gated checks each harmonic. Adaptive tracks drifting hum.");
+    staple::setHelp (mode, "Changing mode turns on Hum. Static uses fixed notches, Gated checks each harmonic and Adaptive tracks drift.");
 
     auto add = [&] (Dial index, const char* id, const char* help, staple::LabelledKnob::Reading format, const char* caption = nullptr) {
         auto& param = *p.parameterState().getParameter (id);
@@ -37,8 +46,8 @@ Controls::Controls (PluginProcessor& p)
     };
     auto db = [] (double x) { return valueText::signedDb (x, { 0, true, false, false }); };
     auto ms = [] (double x) { return valueText::time (x); };
-    add (fundamental, "hum_frequency", "Press 5 for 50 Hz or 6 for 60 Hz. The ring sets Q.", [] (double x) { return valueText::frequency (x); });
-    add (depth, "hum_depth", "Click the face or press Space to toggle Hum. Drag or press F2 for notch depth. The ring sets Harmonics.", db);
+    add (fundamental, "hum_frequency", "Tuning turns on Hum. Press 5 for 50 Hz or 6 for 60 Hz. The ring sets Q.", [] (double x) { return valueText::frequency (x); });
+    add (depth, "hum_depth", "Drag to turn on Hum and set notch depth. Click the face or press Space to toggle. The ring sets Harmonics.", db);
     add (sensitivity, "denoise_sensitivity", "Raise or lower the measured noise level.", [] (double x) { return valueText::signedDb (x); });
     add (floorDial, "denoise_floor", "Residual depth below the measured profile.", db);
     add (ratio, "expand_ratio", "Expansion below threshold. The outer ring limits the reduction in dB.", valueText::ratio);
@@ -55,8 +64,8 @@ Controls::Controls (PluginProcessor& p)
         if (index != release) knob.addAndMakeVisible (*r);
         return r;
     };
-    q = ring (fundamental, "hum_q", "Higher Q narrows each notch.");
-    harmonics = ring (depth, "hum_harmonics", "Number of notches including the fundamental.");
+    q = ring (fundamental, "hum_q", "Adjust Q to turn on Hum. Higher Q narrows each notch.");
+    harmonics = ring (depth, "hum_harmonics", "Set the number of notches including the fundamental. Changing it turns on Hum.");
     hysteresis = ring (threshold, "expand_hysteresis", "Difference between opening and closing thresholds.");
     range = ring (ratio, "expand_range", "Maximum attenuation from expansion.");
     hold = ring (release, "expand_hold", "Time to remain open before release.");
@@ -85,6 +94,16 @@ Controls::Controls (PluginProcessor& p)
         return staple::attachPowerToggle (dial.knob(), parameter);
     };
     humPower = powerOnDial (depth, "hum_enabled");
+    auto& hz = knobs[fundamental]->knob();
+    auto& attenuation = knobs[depth]->knob();
+    staple::useUnitEntry (hz, "Hz");
+    staple::useUnitEntry (attenuation, "dB");
+    staple::useUnitEntry (*q, {});
+    staple::useUnitEntry (*harmonics, {});
+    humPower->activateOnEdit (hz);
+    humPower->activateOnEdit (attenuation);
+    humPower->activateOnEdit (*q);
+    humPower->activateOnEdit (*harmonics);
     denoisePower = staple::attachPowerToggle (amount.knob(), *p.parameterState().getParameter ("denoise_enabled"));
     expandPower = powerOnDial (threshold, "expand_enabled");
 }
@@ -95,10 +114,8 @@ bool Controls::keyPressed (const KeyPress& key)
     if ((code != '5' && code != '6') || key.getModifiers().isAnyModifierKeyDown()
         || ! knobs.front()->isEnabled() || ! knobs.front()->knob().hasKeyboardFocus (false))
         return false;
-    frequency.beginChangeGesture();
-    frequency.setValueNotifyingHost (frequency.convertTo0to1 (code == '5' ? 50.f : 60.f));
-    frequency.endChangeGesture();
-    return true;
+    // Use the same activation and undo path as typed values.
+    return knobs[fundamental]->knob().commitTypedText (code == '5' ? "50" : "60");
 }
 
 void Controls::refreshAvailability()
@@ -115,8 +132,11 @@ void Controls::refreshAvailability()
     timing.setEnabled (expand);
     if (! detecting) detection.setOpen (false);
     if (! expand) timing.setOpen (false);
-    knobs[fundamental]->setEnabled (hum);
-    harmonics->setEnabled (hum);
+    // The visible Hum controls remain targets. Only the mode-specific drawer is unavailable.
+    const float humAlpha = hum ? 1.f : staple::tokens::readout::offAlpha;
+    knobs[fundamental]->setAlpha (humAlpha);
+    harmonics->setAlpha (humAlpha);
+    mode.setAlpha (humAlpha);
     hysteresis->setEnabled (expand);
     for (auto i : { sensitivity, floorDial }) knobs[i]->setEnabled (denoise);
     for (auto i : { ratio, attack, release }) knobs[i]->setEnabled (expand);

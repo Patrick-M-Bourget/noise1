@@ -32,7 +32,6 @@ public:
     std::function<void()> relayout;
 
 private:
-    juce::RangedAudioParameter& frequency;
     staple::ControlStrip strip;
     staple::Wheel amount;
     juce::RangedAudioParameter& modeParameter;
