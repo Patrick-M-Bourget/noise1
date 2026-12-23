@@ -37,10 +37,13 @@ Footer::Footer (PluginProcessor& p)
     latency.setFont (staple::labelFont());
     latency.setColour (juce::Label::textColourId, staple::tokens::colour::text2);
     latency.setTitle ("Prepared latency");
+    latency.setJustificationType (juce::Justification::centred);
     staple::setHelp (quality.chip(), "Live has no delay. Monitor and Studio enable Learn. Changes apply when the host prepares audio.", "Quality");
-    addLeft (quality);
-    addLeft (latency, [this] { return staple::textWidth (latency.getFont(), latency.getText()) + 12; });
-    addLeft (algorithm);
+    addRight (quality);
+    // Keep Quality under the pointer while the host prepares the requested mode.
+    const int reserved = staple::textWidth (latency.getFont(), "Using Monitor 99.9 ms");
+    addRight (latency, [this, reserved] { return std::max (reserved, staple::textWidth (latency.getFont(), latency.getText())) + 12; });
+    addRight (algorithm);
     staple::setHelp (algorithm.chip(), "Choose Wiener filtering or spectral subtraction for a learned profile.", "Algorithm");
     refresh();
 }
@@ -51,8 +54,8 @@ bool Footer::tickItems (const Reading&)
     const auto active = owner.preparedQuality();
     auto text = owner.preparedRate() > 0 ? valueText::time (1000.0 * owner.getLatencySamples() / owner.preparedRate(), { 1, 1 })
                                            : juce::String ("Awaiting prepare");
-    if (owner.qualityPending())
-        text = qualityNames[int (active)] + " " + text + "  /  " + qualityNames[int (owner.requestedQuality())] + " pending";
+    if (owner.qualityPending() && owner.preparedRate() > 0)
+        text = "Using " + qualityNames[int (active)] + " " + text;
     if (latency.getText() == text) return false;
     latency.setText (text, juce::dontSendNotification);
     return true;

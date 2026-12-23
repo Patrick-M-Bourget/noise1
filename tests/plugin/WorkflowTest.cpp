@@ -183,8 +183,12 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     auto& quality = host.showing<staple::ChoiceChip> ("Quality");
     quality.grabKeyboardFocus();
     REQUIRE (host.settleUntil ([&] { return quality.hasKeyboardFocus (false); }));
+    const int qualityX = quality.getScreenX();
     REQUIRE (host.press (juce::KeyPress (juce::KeyPress::downKey)));
     CHECK (quality.getButtonText() == "Monitor");
+    auto& latency = host.showing<juce::Label> ("Prepared latency");
+    CHECK (host.settleUntil ([&] { return latency.getText().startsWith ("Using Live"); }));
+    CHECK (quality.getScreenX() == qualityX);
     REQUIRE (p.qualityPending());
     CHECK (p.display().pending);
     CHECK (body.statusText() == "Waiting for host to apply Quality");
@@ -195,7 +199,10 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     p.setRateAndBufferSizeDetails (48000, 512);
     p.prepareToPlay (48000, 512);
     host.settle (180);
-    CHECK (host.showing<juce::Label> ("Prepared latency").getText().contains ("21.3 ms"));
+    CHECK (latency.getText() == "21.3 ms");
+    CHECK (quality.getScreenX() == qualityX);
+    CHECK (quality.getScreenBounds().getRight() <= latency.getScreenX());
+    CHECK (latency.getScreenBounds().getRight() <= host.showing<staple::ChoiceChip> ("Algorithm").getScreenX());
     auto& view = host.showing<NoiseView>();
     CHECK_FALSE (view.confidence());
     CHECK (view.harmonics() == 0);
