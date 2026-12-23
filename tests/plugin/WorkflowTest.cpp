@@ -157,6 +157,38 @@ TEST_CASE ("Profile workflow distinguishes a failed first Learn from a failed re
     REQUIRE (p.display().profile);
 }
 
+TEST_CASE ("Quality changes distinguish a stored profile from an active measurement without erasing it")
+{
+    Host host;
+    auto& p = host.processor;
+    auto& body = host.showing<Body>();
+    auto& plot = host.showing<NoiseView>();
+    const auto presetHelp = staple::helpTextOf (static_cast<PluginEditor&> (*host.editor).header().presetBrowser());
+    CHECK (presetHelp.contains ("Factory presets keep"));
+    CHECK (presetHelp.contains ("User presets replace"));
+    Stream stream;
+    p.prepareToPlay (48000, 512);
+    REQUIRE (p.learn());
+    stream.play (p, 144000);
+    REQUIRE (p.display().profile);
+    const auto prepare = [&] (Quality quality, double rate) {
+        p.requestQuality (quality);
+        p.prepareToPlay (rate, 512);
+        stream.play (p, 8192);
+        body.tick (0);
+        CHECK (plot.hasOverlay());
+        CHECK (p.display().profile.has_value());
+    };
+    prepare (Quality::studio, 48000);
+    CHECK (body.statusText() == "Return to Monitor or learn again");
+    CHECK (plot.getDescription().contains ("Stored profile"));
+    prepare (Quality::monitor, 44100);
+    CHECK (body.statusText() == "Rate changed. Learn again");
+    prepare (Quality::monitor, 48000);
+    CHECK (body.statusText().isEmpty());
+    CHECK (plot.getDescription().contains ("Profile ready"));
+}
+
 TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the processor")
 {
     Host host;
@@ -165,16 +197,16 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     auto& body = host.showing<Body>();
     CHECK (p.requestedQuality() == Quality::monitor);
     CHECK (live.isEnabled());
-    CHECK (body.statusText() == "Press Learn on 3 s of noise alone");
+    CHECK (body.statusText() == "Play 3 s of noise alone");
     p.requestQuality (Quality::live);
     p.prepareToPlay (48000, 512);
     host.settle (180);
     CHECK_FALSE (live.isEnabled());
     CHECK (live.getDescription().contains ("Monitor"));
-    CHECK (body.statusText() == "Denoise needs Monitor or Studio");
+    CHECK (body.statusText() == "Choose Monitor or Studio to learn");
     auto& power = host.showing<staple::Knob> ("Amount");
     key (host, power);
-    CHECK (body.statusText() == "For hiss, set Quality to Monitor or Studio");
+    CHECK (body.statusText() == "Choose Monitor or Studio to learn");
     auto& expand = host.showing<staple::Knob> ("Threshold");
     key (host, expand);
     CHECK (body.statusText().isEmpty());
@@ -246,16 +278,14 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     REQUIRE (host.showing<NoiseView>().hasOverlay());
     stream.play (p, 4096);
     auto& amount = host.showing<staple::Knob> ("Amount");
-    REQUIRE (host.settleUntil ([&] { return host.showing<Body>().statusText() == "Profile ready"; }));
-    for (int i = 0; i < 130; ++i)
-        host.showing<Body>().tick (1.0 / 60);
+    REQUIRE (host.settleUntil ([&] { return host.showing<NoiseView>().getDescription().contains ("Profile ready"); }));
     CHECK (host.showing<Body>().statusText().isEmpty());
     CHECK (host.showing<NoiseView>().hasOverlay());
     host.showing<staple::ChoiceChip> ("Algorithm").pick (1);
     CHECK (p.heldSettings().denoise.algorithm == Algorithm::subtraction);
     key (host, amount);
     CHECK_FALSE (amount.isPowerOn());
-    CHECK (host.showing<Body>().statusText() == "Profile ready. Turn on Denoise");
+    CHECK (host.showing<Body>().statusText() == "Turn on Denoise at Amount");
     key (host, amount);
     CHECK (amount.isEnabled());
     key (host, host.showing<staple::PillButton> ("Clear Profile"));
@@ -298,6 +328,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     host.settle (180);
     CHECK_FALSE (p.display().pending);
     CHECK (p.display().settling);
+    CHECK (host.showing<Body>().statusText() == "Wait for Hum to settle");
     auto& learn = host.showing<staple::PillButton> ("Learn");
     CHECK_FALSE (learn.isEnabled());
     CHECK (staple::helpTextOf (learn).contains ("Hum"));
@@ -568,7 +599,7 @@ TEST_CASE ("Profile workflow renders prepared Monitor and real capture progress"
     host.settle (120);
     CHECK (view.hasOverlay());
     CHECK_FALSE (view.isCapturing());
-    CHECK (body.statusText() == "Profile ready");
+    CHECK (body.statusText().isEmpty());
     harness::writeSnapshot (*host.editor, "profile-ready");
     REQUIRE (p.learn());
     for (int i = 0; i < 108; ++i)
