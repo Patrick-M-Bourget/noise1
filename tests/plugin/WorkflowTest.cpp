@@ -175,16 +175,61 @@ TEST_CASE ("Profile workflow distinguishes a failed first Learn from a failed re
     stream.play (p, 144000, 0);
     host.settle (180);
     CHECK (clear.isVisible());
-    CHECK (clear.getButtonText() == "Clear Profile");
-    CHECK (clear.getTitle() == "Clear Profile");
+    CHECK (clear.getButtonText() == "Dismiss");
+    CHECK (clear.getTitle() == "Dismiss");
     CHECK (host.showing<Body>().statusText().contains ("Profile kept"));
     CHECK (clear.getDescription().contains ("previous profile"));
     CHECK (clear.getDescription() == staple::helpTextOf (clear));
     CHECK (p.display().status == ProfileStatus::ready);
+    const auto beforeRetry = p.session().editHistory().undoSteps();
+    clear.onClick();
+    CHECK_FALSE (clear.isEnabled());
+    clear.onClick(); // Second click of a double-click on Dismiss.
+    stream.play (p, 4096);
+    REQUIRE (host.settleUntil ([&] { return clear.isEnabled() && clear.getTitle() == "Clear Profile"; }));
+    CHECK (p.display().status == ProfileStatus::ready);
+    CHECK (p.display().capture.error == plugkit::dynamics::NoiseProfileLearner::Error::none);
+    CHECK (p.session().editHistory().undoSteps() == beforeRetry);
     key (host, clear);
     CHECK_FALSE (p.display().profile);
     p.session().editHistory().undo();
     REQUIRE (p.display().profile);
+}
+
+TEST_CASE ("Learn distinguishes noise alone, a stopped source, Denoise off and a protected replacement")
+{
+    Host host;
+    auto& p = host.processor;
+    p.prepareToPlay (48000, 512);
+    auto& body = host.showing<Body>();
+    auto& learn = host.showing<staple::PillButton> ("Learn");
+    auto& amount = host.showing<staple::Knob> ("Amount");
+    body.tick (0);
+    CHECK (learn.getDescription().contains ("3 seconds of noise alone"));
+    CHECK_FALSE (learn.getDescription().contains ("replaces"));
+    key (host, amount);
+    REQUIRE_FALSE (amount.isPowerOn());
+    CHECK (staple::helpTextOf (learn).contains ("Turn on Denoise at Amount"));
+    key (host, learn);
+    CHECK (body.statusText() == "Play noise alone");
+    CHECK (learn.getDescription().contains ("Cancel"));
+    Stream stream;
+    stream.play (p, 48000);
+    body.tick (0);
+    CHECK (body.statusText() == "Learning noise");
+    CHECK (learn.getDescription().contains ("33%"));
+    stream.play (p, 96000);
+    REQUIRE (host.settleUntil ([&] { return learn.getTitle() == "Learn"; }));
+    stream.play (p, 4096);
+    REQUIRE (host.settleUntil ([&] { return body.statusText() == "Turn on Denoise at Amount"; }));
+    CHECK (learn.getDescription().contains ("Turn on Denoise at Amount"));
+    CHECK (learn.getDescription().contains ("replaces"));
+    CHECK (staple::helpTextOf (learn).contains ("3 seconds of noise alone"));
+    key (host, learn);
+    CHECK (learn.getDescription().contains ("keep the previous profile"));
+    key (host, learn);
+    CHECK (p.display().status == ProfileStatus::ready);
+    CHECK_FALSE (amount.isPowerOn());
 }
 
 TEST_CASE ("Quality cannot interrupt Learn and Algorithm preserves the capture and profile")
@@ -260,6 +305,7 @@ TEST_CASE ("Quality changes distinguish a stored profile from an active measurem
     };
     prepare (Quality::studio, 48000);
     CHECK (body.statusText() == "Return to Monitor or learn again");
+    CHECK (host.showing<staple::PillButton> ("Learn").getDescription().contains ("Return to Monitor"));
     CHECK (plot.getDescription().contains ("Stored profile"));
     prepare (Quality::monitor, 44100);
     CHECK (body.statusText() == "Rate changed. Learn again");

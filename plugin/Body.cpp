@@ -207,6 +207,7 @@ Body::Body (PluginProcessor& p)
     {
         addAndMakeVisible (*button);
         button->setCompact (std::nullopt);
+        button->getProperties().set ("plugkitLiveHelp", true);
     }
     learn.setCompact (staple::Icon::learn);
     learn.onClick = [this] {
@@ -215,9 +216,13 @@ Body::Body (PluginProcessor& p)
         tick (0);
     };
     clear.onClick = [this] {
-        if (state.status == ProfileStatus::empty)
+        if (! clear.isEnabled() || ! clear.isVisible()) return;
+        if (captureFailed())
         {
-            // A failed first capture has no profile to delete or restore.
+            // Dismissing a failed replacement must never erase the saved profile,
+            // even if a second click lands on the newly revealed Clear action.
+            if (clear.hasKeyboardFocus (false) && learn.isEnabled()) learn.grabKeyboardFocus();
+            if (state.profile) dismissedAt = Time::getMillisecondCounter();
             owner.cancel();
             tick (0);
             return;
@@ -268,6 +273,8 @@ void Body::makeMeters (int channels)
 
 bool Body::capturing() const { return state.capture.state == Learner::State::capturing; }
 
+bool Body::captureFailed() const { return state.rejected || state.capture.error != Learner::Error::none; }
+
 double Body::progress() const
 {
     return state.capture.requiredSamples ? double (state.capture.receivedSamples) / state.capture.requiredSamples : 0;
@@ -275,7 +282,7 @@ double Body::progress() const
 
 String Body::statusText() const
 {
-    if (capturing()) return "Learning noise";
+    if (capturing()) return state.capture.receivedSamples == 0 ? "Play noise alone" : "Learning noise";
     const auto settings = owner.heldSettings();
     if (state.bypassed || settings.globalBypass) return {};
     if (owner.qualityPending()) return "Waiting for host to apply Quality";
@@ -343,7 +350,8 @@ void Body::tick (double seconds)
         view.advance (owner.inputTap, seconds, capturing() ? &owner.captureTap() : nullptr);
     const auto& h = state.hum;
     view.setHum (h.frequencyHz, h.mode == HumMode::off || h.depthDb <= 0 ? 0 : h.harmonics, state.confidence);
-    const bool bypass = owner.heldSettings().globalBypass || state.bypassed;
+    const auto settings = owner.heldSettings();
+    const bool bypass = settings.globalBypass || state.bypassed;
     const bool live = owner.preparedQuality() == Quality::live;
     learn.setEnabled (capturing() || (! live && ! bypass && ! state.settling && ! owner.qualityPending()));
     const String name = capturing() ? "Cancel" : "Learn";
@@ -353,15 +361,29 @@ void Body::tick (double seconds)
         learn.setButtonText (name);
         learn.setCompact (capturing() ? std::nullopt : std::optional { staple::Icon::learn });
     }
-    staple::setHelp (learn, capturing() ? "Cancel and retain the previous measurement."
-                                      : bypass ? "Turn off bypass to learn a noise profile."
-                                      : owner.qualityPending() ? "Wait for the host to prepare the selected quality."
-                                      : state.settling ? "Wait for Hum to finish changing before learning."
-                                      : live ? "Choose Monitor or Studio in Quality to learn a noise profile."
-                                             : "Capture three seconds of noise alone. Success replaces the previous profile.");
+    const auto learnAction = [&]() -> String {
+        if (capturing())
+            return state.profile ? "Cancel to keep the previous profile. Let only noise play until capture finishes."
+                                 : "Cancel to stop recording. Let only noise play until capture finishes.";
+        if (bypass) return "Turn off bypass to learn a noise profile.";
+        if (owner.qualityPending()) return "Wait for the host to prepare the selected quality.";
+        if (live) return "Choose Monitor or Studio in Quality to learn a noise profile.";
+        if (state.settling) return "Wait for Hum to finish changing before learning.";
+        if (state.profile) return "Play 3 seconds of noise alone. A successful capture replaces the saved profile.";
+        return settings.denoise.enabled
+            ? "Play 3 seconds of noise alone. Learn saves a profile for Denoise."
+            : "Play 3 seconds of noise alone. Turn on Denoise at Amount to hear the result.";
+    }();
+    staple::setHelp (learn, learnAction);
     const auto status = statusText();
-    learn.setDescription (capturing() ? status + " " + valueText::percent (progress() * 100)
-                                      : learn.isEnabled() && status.isNotEmpty() ? status : staple::helpTextOf (learn));
+    const bool failed = captureFailed();
+    const bool stored = state.status != ProfileStatus::empty;
+    if (capturing())
+        learn.setDescription (status + " " + valueText::percent (progress() * 100) + ". " + learnAction);
+    else if (learn.isEnabled() && (stored || failed) && status.isNotEmpty())
+        learn.setDescription (status + ". " + learnAction);
+    else
+        learn.setDescription (learnAction);
     juce::String description = "Input in dBFS, 20 Hz to 20 kHz";
     if (status.isNotEmpty()) description += ". " + status;
     if (state.profile && ! capturing())
@@ -372,19 +394,19 @@ void Body::tick (double seconds)
         description += ". Confidence " + valueText::percent (*certainty * 100);
     if (view.getDescription() != description)
         view.setDescription (description);
-    const bool failed = state.rejected || state.capture.error != Learner::Error::none;
-    const bool stored = state.status != ProfileStatus::empty;
-    const String clearLabel = ! stored && failed ? "Dismiss" : "Clear Profile";
+    const String clearLabel = failed ? "Dismiss" : "Clear Profile";
     const bool relabel = clear.getButtonText() != clearLabel;
     if (relabel)
     {
         clear.setButtonText (clearLabel);
         clear.setTitle (clearLabel);
     }
-    clear.setEnabled (stored || failed);
-    const String clearAction = ! stored ? (failed ? "Dismiss the failed capture. Press Learn to try again." : "No saved profile to clear.")
-                             : failed ? "Remove the previous profile. To keep it and retry, press Learn instead."
-                                      : "Remove the saved profile. Undo restores it.";
+    if (dismissedAt && Time::getMillisecondCounter() - *dismissedAt >= static_cast<uint32> (MouseEvent::getDoubleClickTimeout()))
+        dismissedAt.reset();
+    clear.setEnabled (failed || (stored && ! dismissedAt));
+    const String clearAction = failed ? (state.profile ? "Dismiss the error and keep the previous profile. Press Learn to retry."
+                                                       : "Dismiss the failed capture. Press Learn to try again.")
+                             : stored ? "Remove the saved profile. Undo restores it." : "No saved profile to clear.";
     staple::setHelp (clear, clearAction);
     clear.setDescription (clearAction);
     clear.setVisible (! capturing() && (stored || failed));
