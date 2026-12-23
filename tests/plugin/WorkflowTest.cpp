@@ -46,6 +46,36 @@ struct Stream
     }
 };
 
+TEST_CASE ("Listen Removed never relabels a held or pending mix peak as removed noise")
+{
+    Host host;
+    auto& p = host.processor;
+    p.prepareToPlay (48000, 512);
+    host.showing<Body>().tick (0);
+    Stream stream;
+    stream.play (p, 8192);
+    auto& out = host.showing<plugkit::ui::PeakMeter> ("Output dBFS");
+    auto& in = host.showing<plugkit::ui::PeakMeter> ("Input dBFS");
+    REQUIRE (host.settleUntil ([&] { return out.heldDb() > -30 && in.heldDb() > -30; }));
+
+    // Leave loud programme blocks waiting for the next editor tick.
+    stream.play (p, 2048, 0.1f);
+    p.setListenRemoved (true);
+    host.showing<Body>().tick (0);
+    CHECK (out.getTitle() == "Removed dBFS");
+    CHECK (out.heldDb() < -80);
+    stream.play (p, 4096);
+    host.settle();
+    CHECK (out.heldDb() < -80);
+    CHECK (in.heldDb() > -8);
+    p.setListenRemoved (false);
+    host.showing<Body>().tick (0);
+    stream.play (p, 4096);
+    REQUIRE (host.settleUntil ([&] { return out.heldDb() > -30; }));
+    CHECK (out.getTitle() == "Output dBFS");
+    CHECK (out.heldDb() < -12);
+}
+
 TEST_CASE ("Profile workflow survives editor closure, cancellation, failed replacement, restore and clear")
 {
     Host host;
