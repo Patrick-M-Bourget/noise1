@@ -66,6 +66,8 @@ PluginEditor::PluginEditor (PluginProcessor& p)
 {
     bodyComponent->setName ("Body");
     open (*bodyComponent, footerComponent);
+    staple::setHelp (header().presetBrowser(),
+                     "Type to search. Factory presets keep your profile. User presets replace it, even with an empty profile.", "Presets");
     // KeyboardControl adopts enabled controls during open. Apply Live and
     // profile restrictions after adoption so later enabling retains key access.
     bodyComponent->tick (0);

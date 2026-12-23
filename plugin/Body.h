@@ -72,7 +72,6 @@ private:
     staple::IconButton listen { "Listen Removed", staple::Icon::headphones };
     Controls controls;
     PluginProcessor::Display state;
-    double readySeconds = 0;
     bool capturing() const;
 };
 } // namespace noise1

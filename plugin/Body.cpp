@@ -269,10 +269,10 @@ String Body::statusText() const
     if (owner.qualityPending()) return "Waiting for host to apply Quality";
     if (owner.preparedQuality() == Quality::live)
     {
-        if (settings.denoise.enabled) return "Denoise needs Monitor or Studio";
-        if (settings.hum.mode != HumMode::off || settings.expand.enabled) return {};
-        return "For hiss, set Quality to Monitor or Studio";
+        if (! settings.denoise.enabled && (settings.hum.mode != HumMode::off || settings.expand.enabled)) return {};
+        return "Choose Monitor or Studio to learn";
     }
+    if (state.settling) return "Wait for Hum to settle";
     const auto failure = [this] (const String& reason) {
         return state.profile ? reason + ". Profile kept" : reason;
     };
@@ -292,15 +292,17 @@ String Body::statusText() const
     {
         case ProfileStatus::ready:
             if (! state.activated) return "Profile pending";
-            if (! settings.denoise.enabled) return "Profile ready. Turn on Denoise";
-            return readySeconds > 0 ? "Profile ready" : "";
-        case ProfileStatus::staleHum: return "Hum changed. Relearn";
-        case ProfileStatus::wrongRate: return "Sample rate mismatch";
-        case ProfileStatus::wrongLayout: return "Channel mismatch";
-        case ProfileStatus::wrongWindow: return "Window mismatch";
-        case ProfileStatus::invalid: return "Invalid profile";
+            if (! settings.denoise.enabled) return "Turn on Denoise at Amount";
+            return {};
+        case ProfileStatus::staleHum: return "Hum changed. Restore or relearn";
+        case ProfileStatus::wrongRate: return "Rate changed. Learn again";
+        case ProfileStatus::wrongLayout: return "Channels changed. Learn again";
+        case ProfileStatus::wrongWindow:
+            return owner.preparedQuality() == Quality::studio ? "Return to Monitor or learn again"
+                                                             : "Return to Studio or learn again";
+        case ProfileStatus::invalid: return "Invalid profile. Learn again";
         case ProfileStatus::empty:
-        case ProfileStatus::live: return "Press Learn on 3 s of noise alone";
+        case ProfileStatus::live: return "Play 3 s of noise alone";
     }
     return {};
 }
@@ -312,15 +314,6 @@ void Body::tick (double seconds)
     const auto oldRate = state.rate;
     const bool wasCapturing = capturing();
     state = owner.display();
-    // Announce only a completed Learn. Reopening the editor or cancelling
-    // a replacement must not re-announce the previous measurement.
-    if (wasCapturing && ! capturing() && state.status == ProfileStatus::ready
-        && (state.capture.state == Learner::State::ready || state.capture.state == Learner::State::pending))
-        readySeconds = 2.0;
-    else if (capturing() || state.status != ProfileStatus::ready)
-        readySeconds = 0;
-    else if (state.activated)
-        readySeconds = std::max (0.0, readySeconds - seconds);
     const bool prepared = state.rate > 0 && std::abs (oldRate - state.rate) > 0.01;
     if (prepared)
         view.prepare (state.rate);
@@ -359,7 +352,8 @@ void Body::tick (double seconds)
                                       : learn.isEnabled() && status.isNotEmpty() ? status : staple::helpTextOf (learn));
     juce::String description = "Input in dBFS, 20 Hz to 20 kHz";
     if (status.isNotEmpty()) description += ". " + status;
-    else if (state.activated && state.status == ProfileStatus::ready) description += ". Profile ready";
+    if (state.profile && ! capturing())
+        description += state.activated && state.status == ProfileStatus::ready ? ". Profile ready" : ". Stored profile";
     if (view.harmonics())
         description += ". Hum " + valueText::frequency (view.fundamentalHz());
     if (const auto certainty = view.confidence())
@@ -428,12 +422,11 @@ void Body::paint (Graphics& g)
     const int w = getWidth();
     const int legend = std::max (426, w / 2 - 9);
     const auto status = statusText();
-    const bool ready = status.startsWith ("Profile ready");
     g.setFont (staple::labelFont());
-    g.setColour (ready ? anSc : text2);
+    g.setColour (text2);
     if (capturing())
     {
-        g.drawText ("Learning noise", learn.getRight() + 12, 5, 124, 26, Justification::centredLeft);
+        g.drawText (status, learn.getRight() + 12, 5, 124, 26, Justification::centredLeft);
         const int bar = std::max (65, std::min (154, legend - 325));
         g.setColour (gridMajor);
         g.fillRoundedRectangle (218, 16, float (bar), 4, staple::tokens::size::r1 / 2);
@@ -456,7 +449,8 @@ void Body::paint (Graphics& g)
     {
         g.setColour (anSc);
         g.fillRoundedRectangle (float (legend + 82), 17, 21, 2, staple::tokens::size::r1 / 4);
-        g.drawText (capturing() ? "Capture" : "Profile", legend + 111, 5, 62, 26, Justification::centredLeft);
+        const auto label = capturing() ? "Capture" : state.status == ProfileStatus::ready && state.activated ? "Profile" : "Stored";
+        g.drawText (label, legend + 111, 5, 62, 26, Justification::centredLeft);
     }
     g.setFont (staple::capsLabelFont());
     g.setColour (text2);
