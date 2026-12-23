@@ -1,5 +1,6 @@
 #include "Body.h"
 #include "plugkit/ui/staple/Help.h"
+#include "plugkit/ui/staple/controls/KnobTooltip.h"
 #include "plugkit/ui/UiScale.h"
 #include "PluginEditor.h"
 #include "TemporaryProcessor.h"
@@ -529,6 +530,87 @@ TEST_CASE ("Hum turns on with the first changed value and Undo restores both the
     CHECK_FALSE (host.showing<staple::SectionTab> ("Detection").isEnabled());
     CHECK (history.undoSteps() == steps);
     CHECK (p.getLatencySamples() == 0);
+}
+
+TEST_CASE ("Hum end stops, rejected units and cancelled ring edits leave a pending Redo intact")
+{
+    Host host;
+    auto& history = host.processor.session().editHistory();
+    auto& frequency = host.showing<staple::Knob> ("Frequency");
+    auto& depth = host.showing<staple::Knob> ("Depth");
+    auto& harmonics = host.showing<staple::ParameterRing> ("Harmonics");
+    host.set ("hum_frequency", 100.f);
+    host.set ("hum_harmonics", 32.f);
+    host.settle();
+    REQUIRE_FALSE (depth.isPowerOn());
+    const auto steps = history.undoSteps();
+    REQUIRE (harmonics.commitTypedText ("12"));
+    REQUIRE (depth.isPowerOn());
+    history.undo();
+    host.settle();
+    REQUIRE (history.canRedo());
+    REQUIRE_FALSE (depth.isPowerOn());
+    const juce::KeyPress up (juce::KeyPress::upKey);
+    REQUIRE (frequency.keyPressed (up));
+    frequency.keyStateChanged (false);
+    REQUIRE (harmonics.keyPressed (up));
+    harmonics.keyStateChanged (false);
+    REQUIRE (harmonics.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+    auto* tip = depth.getKnobTooltip();
+    REQUIRE (tip);
+    REQUIRE (tip->getEditor());
+    tip->getEditor()->setText ("6 Hz");
+    tip->getEditor()->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+    REQUIRE (tip->getEditor());
+    CHECK (tip->getEditor()->getHighlightedText() == "6 Hz");
+    tip->getEditor()->setText ("6");
+    tip->getEditor()->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+    CHECK_FALSE (tip->isEditing());
+    CHECK_FALSE (depth.isPowerOn());
+    CHECK (host.value ("hum_frequency") == 100.f);
+    CHECK (host.value ("hum_harmonics") == 32.f);
+    CHECK (history.undoSteps() == steps);
+    REQUIRE (history.canRedo());
+    history.redo();
+    host.settle();
+    CHECK (depth.isPowerOn());
+    CHECK (host.value ("hum_harmonics") == 12.f);
+}
+
+TEST_CASE ("A stationary Hum press does not turn host automation into an edit")
+{
+    Host host;
+    auto& frequency = host.showing<staple::Knob> ("Frequency");
+    auto& depth = host.showing<staple::Knob> ("Depth");
+    auto& history = host.processor.session().editHistory();
+    const auto steps = history.undoSteps();
+    const auto centre = frequency.getFaceCentre();
+    const auto down = harness::mouseEvent (frequency, centre, juce::ModifierKeys::leftButtonModifier);
+    frequency.mouseDown (down);
+    host.set ("hum_frequency", 50.f);
+    host.settle();
+    REQUIRE (frequency.getValue() == 50.);
+    frequency.mouseDrag (down);
+    frequency.mouseUp (harness::mouseEvent (frequency, centre));
+    CHECK_FALSE (depth.isPowerOn());
+    CHECK (host.value ("hum_frequency") == 50.f);
+    CHECK (history.undoSteps() == steps);
+
+    // A real movement after automation starts from the latest host value.
+    frequency.mouseDown (down);
+    host.set ("hum_frequency", 70.f);
+    host.settle();
+    REQUIRE (frequency.getValue() == 70.);
+    const auto moved = centre.translated (0.f, -20.f);
+    frequency.mouseDrag (down.withNewPosition (moved));
+    frequency.mouseUp (harness::mouseEvent (frequency, moved, {}, centre));
+    CHECK (depth.isPowerOn());
+    CHECK (host.value ("hum_frequency") > 70.f);
+    REQUIRE (history.undoSteps() == steps + 1);
+    history.undo();
+    host.settle();
+    CHECK_FALSE (depth.isPowerOn());
+    CHECK (host.value ("hum_frequency") == 70.f);
 }
 
 TEST_CASE ("Activating Hum during a replacement Learn keeps the existing profile and Undo restores compatibility")
