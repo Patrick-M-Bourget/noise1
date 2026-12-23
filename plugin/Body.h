@@ -59,7 +59,7 @@ public:
 
 private:
     using Peaks = PluginProcessor::Peaks;
-    int readLevels (Peaks* data, int n) override { return owner.peaks.pop (data, n); }
+    int readLevels (Peaks* data, int n) override;
     int levelHistoryCapacity() const override { return owner.peaks.capacity(); }
     void skipLevels() override { owner.peaks.skip(); }
     void makeMeters (int channels);

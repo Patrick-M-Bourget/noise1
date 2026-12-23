@@ -55,7 +55,11 @@ public:
     void clear();
     plugkit::MeanTap inputTap;
     plugkit::MeanTap& captureTap() { return engine.captureTap; }
-    struct Peaks { double inLeft, inRight, outLeft, outRight; };
+    struct Peaks
+    {
+        double inLeft, inRight, outLeft, outRight;
+        bool removed = false;
+    };
     double preparedRate() const { return rate.load(); }
     plugkit::TapRing<Peaks, 16> peaks;
 

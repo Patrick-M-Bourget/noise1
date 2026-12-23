@@ -236,6 +236,18 @@ Body::Body (PluginProcessor& p)
     listen.onClick = [this] { owner.setListenRemoved (listen.getToggleState()); tick (0); };
 }
 
+int Body::readLevels (Peaks* data, int n)
+{
+    // A block from the previous output can still arrive after a switch.
+    // Keep its input peak, but never latch its output under the new caption.
+    const int count = owner.peaks.pop (data, n);
+    const bool removed = listen.getToggleState();
+    for (int i = 0; i < count; ++i)
+        if (data[i].removed != removed)
+            data[i].outLeft = data[i].outRight = plugkit::levelFloorDb;
+    return count;
+}
+
 void Body::makeMeters (int channels)
 {
     PeakMeter::Config config;
@@ -389,7 +401,12 @@ void Body::tick (double seconds)
                              : "Hear what processing removes, including Hum phase changes. Mix and Auto Gain are ignored.";
     staple::setHelp (listen, listenAction);
     listen.setDescription (listenAction);
-    outputLabel.setText (listen.getToggleState() ? "Removed" : "Out");
+    const auto caption = listen.getToggleState() ? "REMOVED" : "OUT";
+    if (outputLabel.getName() != caption)
+    {
+        output->reset();
+        outputLabel.setText (caption);
+    }
     output->setTitle (listen.getToggleState() ? "Removed dBFS" : "Output dBFS");
     controls.refreshAvailability();
     if (relabel || wasCapturing != capturing() || oldChannels != state.channels)

@@ -183,6 +183,37 @@ TEST_CASE ("Host routing clears Listen Removed on either bypass, session load an
     CHECK_FALSE (p.listeningRemoved());
 }
 
+TEST_CASE ("Offline Listen Removed renders the difference and closing the editor restores the mix")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    host::TemporaryProcessor p;
+    p.setNonRealtime (true);
+    p.setRateAndBufferSizeDetails (48000, 800);
+    auto* hum = p.parameterState().getParameter ("hum_enabled");
+    REQUIRE (hum);
+    hum->setValueNotifyingHost (1);
+    p.prepareToPlay (48000, 800);
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> block (2, 800);
+    const auto render = [&] {
+        // One period of 60 Hz per block. Let the notch settle first.
+        for (int b = 0; b < 120; ++b)
+        {
+            for (int i = 0; i < 800; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    block.setSample (ch, i, 0.4f * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * i / 800.0)));
+            p.processBlock (block, midi);
+        }
+        return block.getMagnitude (0, 0, 800);
+    };
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    REQUIRE (render() < 0.1f);
+    p.setListenRemoved (true);
+    CHECK (render() > 0.3f);
+    editor.reset();
+    CHECK (render() < 0.1f);
+}
+
 TEST_CASE ("Host routing JUCE graph compensates a parallel dry path in offline export")
 {
     juce::ScopedJuceInitialiser_GUI gui;

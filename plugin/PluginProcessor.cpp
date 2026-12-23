@@ -241,6 +241,7 @@ void PluginProcessor::play (juce::AudioBuffer<float>& buffer, bool hostBypassed)
                    juce::Decibels::gainToDecibels (input.peaks[1], -100.f), -100, -100 };
     levels.outLeft = db (0);
     levels.outRight = db (1);
+    levels.removed = engine.listeningRemoved();
     peaks.push (levels);
 
     const auto capture = engine.learnReadout();
