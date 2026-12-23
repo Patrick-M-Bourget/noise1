@@ -48,7 +48,7 @@ Footer::Footer (PluginProcessor& p)
     const int reserved = staple::textWidth (latency.getFont(), "Using Monitor 99.9 ms");
     addRight (latency, [this, reserved] { return std::max (reserved, staple::textWidth (latency.getFont(), latency.getText())) + 12; });
     addRight (algorithm);
-    staple::setHelp (algorithm.chip(), "Choose Wiener filtering or spectral subtraction for a learned profile.", "Algorithm");
+    algorithm.chip().getProperties().set ("plugkitLiveHelp", true);
     refresh();
 }
 
@@ -61,7 +61,13 @@ bool Footer::tickItems (const Reading&)
         quality.setEnabled (! recording);
         staple::setHelp (quality.chip(), recording ? "Wait for Learn to finish or press Cancel before changing Quality." : qualityHelp, "Quality");
     }
+    // The host may defer a Quality request. Explain the path actually running.
     const auto active = owner.preparedQuality();
+    const auto* help = ! algorithm.chip().isEnabled() ? "Turn on Denoise at Amount to choose an algorithm."
+                     : active == Quality::live ? "Live skips Denoise. This choice applies with a learned profile in Monitor or Studio."
+                                               : "Choose Wiener filtering or spectral subtraction. A compatible noise profile is required.";
+    if (staple::helpTextOf (algorithm.chip()) != help)
+        staple::setHelp (algorithm.chip(), help, "Algorithm");
     auto text = owner.preparedRate() > 0 ? valueText::time (1000.0 * owner.getLatencySamples() / owner.preparedRate(), { 1, 1 })
                                            : juce::String ("Awaiting prepare");
     if (owner.qualityPending() && owner.preparedRate() > 0)

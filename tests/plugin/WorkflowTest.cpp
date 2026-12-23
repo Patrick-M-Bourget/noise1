@@ -329,6 +329,9 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     host.settle (180);
     CHECK_FALSE (live.isEnabled());
     CHECK (live.getDescription().contains ("Monitor"));
+    auto& algorithm = host.showing<staple::ChoiceChip> ("Algorithm");
+    CHECK (algorithm.isEnabled());
+    CHECK (staple::helpTextOf (algorithm).contains ("Live skips Denoise"));
     CHECK (body.statusText() == "Choose Monitor or Studio to learn");
     auto& power = host.showing<staple::Knob> ("Amount");
     key (host, power);
@@ -350,6 +353,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     REQUIRE (p.qualityPending());
     CHECK (p.display().pending);
     CHECK (body.statusText() == "Waiting for host to apply Quality");
+    CHECK (staple::helpTextOf (algorithm).contains ("Live skips Denoise"));
     p.session().editHistory().undo();
     CHECK (p.requestedQuality() == Quality::live);
     p.session().editHistory().redo();
@@ -358,6 +362,7 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     p.prepareToPlay (48000, 512);
     host.settle (180);
     CHECK (latency.getText() == "21.3 ms");
+    CHECK (staple::helpTextOf (algorithm).contains ("Wiener"));
     CHECK (quality.getScreenX() == qualityX);
     CHECK (quality.getScreenBounds().getRight() <= latency.getScreenX());
     CHECK (latency.getScreenBounds().getRight() <= host.showing<staple::ChoiceChip> ("Algorithm").getScreenX());
@@ -682,7 +687,9 @@ TEST_CASE ("Local power preserves values and respects Hum mode and drawer availa
     CHECK_FALSE (host.showing<staple::Knob> ("Amount").isPowerOn());
     CHECK_FALSE (host.showing<staple::Knob> ("Floor").isEnabled());
     CHECK_FALSE (host.showing<staple::Knob> ("Sensitivity").isEnabled());
-    CHECK_FALSE (host.showing<staple::ChoiceChip> ("Algorithm").isEnabled());
+    auto& algorithm = host.showing<staple::ChoiceChip> ("Algorithm");
+    CHECK_FALSE (algorithm.isEnabled());
+    CHECK (host.settleUntil ([&] { return staple::helpTextOf (algorithm).contains ("Turn on Denoise"); }));
     CHECK (host.showing<staple::ChoiceChip> ("Quality").isEnabled());
 }
 
