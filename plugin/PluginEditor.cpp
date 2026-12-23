@@ -41,6 +41,7 @@ Footer::Footer (PluginProcessor& p)
     latency.setColour (juce::Label::textColourId, staple::tokens::colour::text2);
     latency.setTitle ("Prepared latency");
     latency.setJustificationType (juce::Justification::centred);
+    quality.chip().getProperties().set ("plugkitLiveHelp", true);
     staple::setHelp (quality.chip(), qualityHelp, "Quality");
     addRight (quality);
     // Keep Quality under the pointer while the host prepares the requested mode.
