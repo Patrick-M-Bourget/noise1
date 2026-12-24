@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The macOS aggregate benchmark now records thread CPU time and counts deadlines missed on synchronized FFT hops.
+
 - Reduced attack loss in spectral modes and protected fading notes when denoising and expansion run together.
 
 - Added a synthetic validation renderer, stem replay, session-independent test fixtures and opt-in processor timing measurements.
