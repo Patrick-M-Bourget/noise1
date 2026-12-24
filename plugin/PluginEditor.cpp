@@ -37,17 +37,18 @@ Footer::Footer (PluginProcessor& p)
       algorithm (*p.parameterState().getParameter ("denoise_algorithm"), p.session().editHistory(), "Algorithm",
                  { .available = [&p] { return p.heldSettings().denoise.enabled; } })
 {
-    latency.setFont (staple::labelFont());
+    latency.setFont (staple::font (staple::tokens::size::fs3));
     latency.setColour (juce::Label::textColourId, staple::tokens::colour::text2);
+    latency.setInterceptsMouseClicks (false, false);
     latency.setTitle ("Prepared latency");
-    latency.setJustificationType (juce::Justification::centred);
+    latency.setJustificationType (juce::Justification::centredLeft);
     quality.chip().getProperties().set ("plugkitLiveHelp", true);
     staple::setHelp (quality.chip(), qualityHelp, "Quality");
+    addRight (algorithm);
     addRight (quality);
     // Keep Quality under the pointer while the host prepares the requested mode.
     const int reserved = staple::textWidth (latency.getFont(), "Using Monitor 99.9 ms");
     addRight (latency, [this, reserved] { return std::max (reserved, staple::textWidth (latency.getFont(), latency.getText())) + 12; });
-    addRight (algorithm);
     algorithm.chip().getProperties().set ("plugkitLiveHelp", true);
     refresh();
 }
