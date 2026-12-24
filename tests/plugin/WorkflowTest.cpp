@@ -233,6 +233,33 @@ TEST_CASE ("Learn distinguishes noise alone, a stopped source, Denoise off and a
     CHECK_FALSE (amount.isPowerOn());
 }
 
+TEST_CASE ("Footer keeps Algorithm and Quality still while the active latency changes")
+{
+    Host host;
+    host.editor->setSize (960, 600);
+    auto& p = host.processor;
+    auto& latency = host.showing<juce::Label> ("Prepared latency");
+    auto& algorithm = host.showing<staple::ChoiceChip> ("Algorithm");
+    auto& quality = host.showing<staple::ChoiceChip> ("Quality");
+    CHECK (latency.getText() == "Awaiting prepare");
+    REQUIRE (algorithm.getInlineLabel() == "Algorithm");
+    REQUIRE (quality.getInlineLabel() == "Quality");
+    const auto qualityX = quality.getScreenX();
+    p.prepareToPlay (48000, 512);
+    algorithm.pick (1);
+    quality.pick (2);
+    REQUIRE (host.settleUntil ([&] { return latency.getText() == "Using Monitor 21.3 ms"; }));
+    CHECK (quality.getScreenX() == qualityX);
+    CHECK (algorithm.getButtonText() == "Subtraction");
+    CHECK (algorithm.getScreenBounds().getRight() < quality.getScreenX());
+    CHECK (quality.getScreenBounds().getRight() < latency.getScreenX());
+    CHECK (quality.getButtonText() == "Studio");
+    CHECK (latency.getWidth() >= staple::textWidth (latency.getFont(), latency.getText()));
+    p.prepareToPlay (48000, 512);
+    REQUIRE (host.settleUntil ([&] { return latency.getText() == "85.3 ms"; }));
+    CHECK (quality.getScreenX() == qualityX);
+}
+
 TEST_CASE ("Quality cannot interrupt Learn and Algorithm preserves the capture and profile")
 {
     Host host;
@@ -365,7 +392,10 @@ TEST_CASE ("Profile workflow keyboard controls and actual meter data follow the 
     CHECK (staple::helpTextOf (algorithm).contains ("Wiener"));
     CHECK (quality.getScreenX() == qualityX);
     CHECK (quality.getScreenBounds().getRight() <= latency.getScreenX());
-    CHECK (latency.getScreenBounds().getRight() <= host.showing<staple::ChoiceChip> ("Algorithm").getScreenX());
+    CHECK (algorithm.getScreenBounds().getRight() <= quality.getScreenX());
+    CHECK (algorithm.getParentComponent()->getExplicitFocusOrder() < quality.getParentComponent()->getExplicitFocusOrder());
+    CHECK_FALSE (latency.getWantsKeyboardFocus());
+    CHECK_FALSE (latency.hitTest (1, 1));
     auto& view = host.showing<NoiseView>();
     CHECK_FALSE (view.confidence());
     CHECK (view.harmonics() == 0);
