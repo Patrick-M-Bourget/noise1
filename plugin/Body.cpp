@@ -419,10 +419,9 @@ void Body::tick (double seconds)
         listen.setTitle (action);
     }
     const String listenAction = bypass ? "Turn off bypass to hear the removed signal."
-                             : listen.getToggleState() ? "Hearing only what was removed. Click again to restore Mix and Auto Gain."
+                             : listen.getToggleState() ? "Hearing only what was removed. Click or press Return again to restore Mix and Auto Gain."
                              : "Hear what processing removes, including Hum phase changes. Mix and Auto Gain are ignored.";
-    staple::setHelp (listen, listenAction);
-    listen.setDescription (listenAction);
+    staple::setLiveHelp (listen, listenAction);
     const auto caption = listen.getToggleState() ? "REMOVED" : "OUT";
     if (outputLabel.getName() != caption)
     {
