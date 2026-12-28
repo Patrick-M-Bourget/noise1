@@ -279,3 +279,28 @@ TEST_CASE ("Input and output act on the aligned dry blend while bypass remains u
             CHECK (std::abs (audio.back() - (bypass ? 1. : -std::pow (10., -0.3))) < 1.e-6);
         }
 }
+
+TEST_CASE ("Switching bypass on at full wet recalls the untrimmed pre-switch input")
+{
+    for (auto quality : { noise1::Quality::monitor, noise1::Quality::studio })
+    {
+        noise1::Settings s;
+        s.quality = quality;
+        s.inputGainDb = -6;
+        noise1::Engine engine;
+        engine.setSettings (s);
+        engine.prepare (48000, 127, 1);
+        const int latency = engine.latencySamples();
+        // An odd split puts the bypass request inside a run. Its entire
+        // first latency window must come from before the request.
+        std::vector<float> before (static_cast<std::size_t> (2 * latency + 7), 1.0f);
+        render (engine, before);
+        s.globalBypass = true;
+        engine.setSettings (s);
+        std::vector<float> after (static_cast<std::size_t> (latency));
+        render (engine, after);
+        CHECK (after.front() > before.back());
+        CHECK (after.back() > after.front());
+        CHECK (std::is_sorted (after.begin(), after.end()));
+    }
+}
