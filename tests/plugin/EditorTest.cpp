@@ -92,3 +92,20 @@ TEST_CASE ("The noise1 editor opens at its default size", "[.screens]")
     REQUIRE (host.editor->getHeight() > 0);
     harness::writeSnapshot (*host.editor, "editor");
 }
+
+TEST_CASE ("Noise controls stay centred when moving between scaled, half-pixel and native layouts")
+{
+    Editor host;
+    auto& body = host.showing<noise1::Body>();
+    auto& controls = host.showing<noise1::Controls>();
+    for (const int width : { 1172, 930, 1173, 1172 })
+    {
+        CAPTURE (width);
+        body.setSize (width, 580);
+        const auto centre = body.getLocalPoint (&controls, controls.getLocalBounds().toFloat().getCentre());
+        CHECK (std::abs (centre.x - 0.5f * float (width)) < 0.001f);
+        const auto bottom = body.getLocalPoint (&controls, controls.getLocalBounds().toFloat().getBottomLeft());
+        CHECK (std::abs (bottom.y - float (body.getHeight() - 3)) < 0.001f);
+        CHECK (controls.isTransformed() == (width != 1172));
+    }
+}

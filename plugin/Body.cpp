@@ -328,6 +328,10 @@ String Body::statusText() const
 
 void Body::tick (double seconds)
 {
+    const bool hadOverlay = view.hasOverlay();
+    const bool wasActivated = state.activated;
+    const auto oldStatus = state.status;
+    const bool clearWasVisible = clear.isVisible();
     const auto oldGeneration = state.capture.generation;
     const auto oldChannels = state.channels;
     const auto oldRate = state.rate;
@@ -432,7 +436,14 @@ void Body::tick (double seconds)
     controls.refreshAvailability();
     if (relabel || wasCapturing != capturing() || oldChannels != state.channels)
         resized();
-    repaint();
+    // The plot, meters and controls invalidate their own pixels. Only the
+    // legend and capture progress belong to this component.
+    if (capturing() || wasCapturing || relabel || clearWasVisible != clear.isVisible() || oldChannels != state.channels
+        || hadOverlay != view.hasOverlay() || wasActivated != state.activated || oldStatus != state.status || lastStatus != status)
+    {
+        lastStatus = status;
+        repaint (getLocalBounds().withBottom (view.getY()));
+    }
 }
 
 void Body::resized()
@@ -441,8 +452,20 @@ void Body::resized()
     if (w <= 0 || h <= 0 || ! input) return;
     const float scale = std::min ({ 1.0f, float (w - 24) / 1080.f, float (h - 142) / float (Controls::stripHeight) });
     controls.setSize (1080, Controls::stripHeight + Controls::cardSpace);
-    controls.setTransform (AffineTransform::scale (scale).translated ((float (w) - 1080 * scale) / 2,
-                                                                    float (h - 3) - float (controls.getHeight()) * scale));
+    const float x = (float (w) - 1080 * scale) / 2;
+    const float y = float (h - 3) - float (controls.getHeight()) * scale;
+    // With whole-pixel placement JUCE can reject controls outside the plot's
+    // dirty rectangle. Keep the exact transform for fractional or scaled layouts.
+    if (juce::exactlyEqual (scale, 1.0f) && w % 2 == 0)
+    {
+        controls.setTransform ({});
+        controls.setTopLeftPosition (int (x), int (y));
+    }
+    else
+    {
+        controls.setTopLeftPosition (0, 0);
+        controls.setTransform (AffineTransform::scale (scale).translated (x, y));
+    }
     const int bottom = h - juce::roundToInt (float (Controls::stripHeight) * scale) - (h < 500 ? 3 : 12);
     auto meters = getLocalBounds().withTop (44).withBottom (bottom);
     view.setBounds (meters.withLeft (46).withRight (w - 64));
