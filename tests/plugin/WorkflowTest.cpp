@@ -52,8 +52,11 @@ TEST_CASE ("Listen Removed updates the helper in place when monitoring changes")
     Host host;
     auto& button = host.showing<staple::IconButton> ("Listen Removed");
     auto& strip = host.showing<plugkit::ui::HelpStrip>();
+    host.prepareStationaryHover();
     strip.showHelpOf (&button);
     const auto idle = strip.shown();
+    REQUIRE (idle.title == "Listen Removed");
+    REQUIRE (idle.text == button.getDescription());
     host.processor.setListenRemoved (true);
     REQUIRE (host.settleUntil ([&] { return strip.shown().title == "Stop Listening"; }));
     CHECK (strip.shown().text.contains ("Return"));
