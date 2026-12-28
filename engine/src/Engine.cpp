@@ -129,11 +129,19 @@ struct Piece
     float data[2][plugkit::runSamples];
     float* channels[2] { data[0], data[1] };
 
-    plugkit::AudioBlock copy (plugkit::AudioBlock source)
+    // Feed delayed references straight into scratch. At zero latency the
+    // source must still survive the in-place processing that follows.
+    plugkit::AudioBlock copy (plugkit::AudioBlock source, plugkit::DelayLine* delay = nullptr)
     {
+        plugkit::AudioBlock result { channels, source.numChannels, source.numSamples };
+        if (delay && delay->getLength() > 0)
+        {
+            delay->process ({ source.channels, source.numChannels, source.numSamples }, result, delay->getLength());
+            return result;
+        }
         for (int c = 0; c < source.numChannels; ++c)
             std::copy_n (source.channels[c], source.numSamples, channels[c]);
-        return { channels, source.numChannels, source.numSamples };
+        return result;
     }
 };
 } // namespace
@@ -414,9 +422,13 @@ struct Engine::Stream
         }
         plugkit::silenceNonFinite (piece);
         Piece dry, next, original;
-        auto direct = original.copy (piece);
-        if (latency)
-            bypassDelay.process (direct);
+        // Keep the latency line warm while bypass is inaudible. A new
+        // bypass request needs the preceding input on its very first sample.
+        const bool needDirect = ! bypass.isSettled() || bypass.value() != 0;
+        if (needDirect)
+            original.copy (piece, &bypassDelay);
+        else if (latency)
+            bypassDelay.write ({ piece.channels, channels, piece.numSamples });
         input.process (piece);
         if (meter)
         {
@@ -425,9 +437,11 @@ struct Engine::Stream
                 for (int i = 0; i < piece.numSamples; ++i)
                     meter->peaks[c] = std::max (meter->peaks[c], std::abs (piece.channels[c][i]));
         }
-        auto aligned = dry.copy (piece);
-        if (latency)
-            dryDelay.process (aligned);
+        // At full wet in Live mode the input is needed only here, before
+        // processing. Auto Gain must keep measuring even while switched off.
+        const bool moving = ! mix.isSettled();
+        const bool blend = removed || moving || mix.value() != 1;
+        const auto aligned = latency || blend ? dry.copy (piece, &dryDelay) : piece;
         if (measure)
             compensation.measureInput ({ aligned.channels, channels, piece.numSamples });
         if (! fading)
@@ -444,8 +458,7 @@ struct Engine::Stream
             if (capture.state == NoiseProfileLearner::State::capturing)
                 tap.push ({ piece.channels, channels, std::min (piece.numSamples, capture.requiredSamples - capture.receivedSamples) });
             learner.consume ({ piece.channels, channels, piece.numSamples });
-            auto reference = next.copy (piece);
-            referenceDelay.process (reference);
+            next.copy (piece, &referenceDelay);
             denoiser.process (piece);
             // After a seek, P5's internal timeline is already running. Discard
             // any pre-echo of the first new frame before it can key the Gate.
@@ -456,7 +469,7 @@ struct Engine::Stream
                     std::fill_n (piece.channels[c], leading, 0.0f);
             }
         }
-        Preservation::Weights protection[plugkit::runSamples] {};
+        double release[plugkit::runSamples] {};
         if (latency)
             for (int i = 0; i < piece.numSamples; ++i)
             {
@@ -473,36 +486,44 @@ struct Engine::Stream
                 // Use the actual P5 correction. Denoise can be enabled
                 // without a compatible profile, in which case Expand must
                 // behave exactly as it would on the aligned post-Hum signal.
-                protection[i] = preservation.next (power / channels, changed && ! gate.isOff() ? spectralAmount : 0.);
-                if (protection[i].onset <= 0)
+                const auto protection = preservation.next (power / channels, changed && ! gate.isOff() ? spectralAmount : 0.);
+                release[i] = protection.release;
+                if (protection.onset <= 0)
                     continue;
                 for (int c = 0; c < channels; ++c)
                 {
                     auto& sample = piece.channels[c][i];
                     const double difference = double (next.data[c][i]) - sample;
                     if (std::abs (difference) > 0)
-                        sample = static_cast<float> (sample + protection[i].onset * difference);
+                        sample = static_cast<float> (sample + protection.onset * difference);
                 }
             }
         if (! gate.isOff())
             gate.process (piece, nullptr);
-        for (int i = 0; i < piece.numSamples; ++i)
-        {
-            const auto m = mix.next();
+        if (latency)
             for (int c = 0; c < channels; ++c)
+                for (int i = 0; i < piece.numSamples; ++i)
+                {
+                    auto& wet = piece.channels[c][i];
+                    wet = preservation.restore (c, release[i], next.data[c][i], wet);
+                }
+        if (blend)
+            for (int i = 0; i < piece.numSamples; ++i)
             {
-                auto& wet = piece.channels[c][i];
-                if (latency)
-                    wet = preservation.restore (c, protection[i].release, next.data[c][i], wet);
-                const double drySample = aligned.channels[c][i];
-                const double monitor = removed ? drySample - wet : (1 - m) * drySample + m * wet;
-                wet = static_cast<float> (monitor);
+                const auto m = moving ? mix.next() : mix.value();
+                for (int c = 0; c < channels; ++c)
+                {
+                    auto& wet = piece.channels[c][i];
+                    const double drySample = aligned.channels[c][i];
+                    const double monitor = removed ? drySample - wet : (1 - m) * drySample + m * wet;
+                    wet = static_cast<float> (monitor);
+                }
             }
-        }
         if (measure)
             compensation.measureOutput ({ piece.channels, channels, piece.numSamples });
         output.process (piece);
-        plugkit::crossfade (bypass, piece, { direct.channels, channels, piece.numSamples });
+        if (needDirect)
+            plugkit::crossfade (bypass, piece, { original.channels, channels, piece.numSamples });
         clock += static_cast<Id> (piece.numSamples);
     }
 };
