@@ -47,6 +47,21 @@ struct Stream
     }
 };
 
+TEST_CASE ("Listen Removed updates the helper in place when monitoring changes")
+{
+    Host host;
+    auto& button = host.showing<staple::IconButton> ("Listen Removed");
+    auto& strip = host.showing<plugkit::ui::HelpStrip>();
+    strip.showHelpOf (&button);
+    const auto idle = strip.shown();
+    host.processor.setListenRemoved (true);
+    REQUIRE (host.settleUntil ([&] { return strip.shown().title == "Stop Listening"; }));
+    CHECK (strip.shown().text.contains ("Return"));
+    CHECK (button.getDescription() == strip.shown().text);
+    host.processor.setListenRemoved (false);
+    CHECK (host.settleUntil ([&] { return strip.shown() == idle; }));
+}
+
 TEST_CASE ("Listen Removed never relabels a held or pending mix peak as removed noise")
 {
     Host host;
