@@ -22,11 +22,8 @@ juce_add_plugin(noise1
     AAX_CATEGORY AAX_ePlugInCategory_Effect
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_sources(noise1 PRIVATE
-    Body.cpp
-    Parameters.cpp
-    PluginEditor.cpp
-    PluginProcessor.cpp)
+include(Sources.cmake)
+target_sources(noise1 PRIVATE ${plugin_sources})
 
 # The Factory Presets, bundled into the plugin: every file in presets/factory, found again at each build
 # (CONFIGURE_DEPENDS), so adding or removing one needs no edit here.
@@ -55,7 +52,7 @@ target_link_libraries(noise1
         noise1_factory_presets
         juce::juce_audio_utils
         # From the plugin target only, which compiles its sources (plugkit's README.md, "Linking plugkit-ui").
-        plugkit::ui
+        $<IF:$<TARGET_EXISTS:plugkit::ui_spectrum>,plugkit::ui_spectrum,plugkit::ui>
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
