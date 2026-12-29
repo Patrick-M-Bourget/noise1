@@ -116,8 +116,7 @@ struct Preservation
         }
         // Scale protection in as the 5 ms energy falls from 75% to 25%
         // of its peak. A sustained level leaves full suppression available.
-        const double drop = std::clamp (1.5 - 2 * body / std::max (peak, 1e-16), 0., 1.);
-        const double target = hold > 0 ? .9 * drop : 0.;
+        const double target = hold > 0 ? .9 * std::clamp (1.5 - 2 * body / std::max (peak, 1e-16), 0., 1.) : 0.;
         decay += (target > decay ? fade : recovery) * (target - decay);
         contribution += fade * (combinedAmount - contribution);
         return { attack, contribution * decay };
@@ -271,13 +270,25 @@ struct Engine::Stream
     plugkit::OutputStage output;
     plugkit::MeasuredAutoGain compensation;
     double correction = 0;
+
+    double correctionFor (const Settings& s) const
+    {
+        return s.autoGain && ! removed && s.mix > 0
+                   ? std::clamp (compensation.correctionDb(), -6.0, 6.0) : 0;
+    }
+
+    void setOutput (const Settings& s, double gain, bool snap)
+    {
+        correction = gain;
+        output.setSettings ({ s.outputGainDb, s.outputPan, s.panMode, s.phaseInvert }, correction, snap);
+    }
+
     void applyTrims (const Settings& s, bool snap)
     {
         input.setSettings ({ s.inputGainDb, s.inputPan }, snap);
-        correction = s.autoGain && ! removed && s.mix > 0
-                         ? std::clamp (compensation.correctionDb(), -6.0, 6.0) : 0;
-        output.setSettings ({ s.outputGainDb, s.outputPan, s.panMode, s.phaseInvert }, correction, snap);
+        setOutput (s, correctionFor (s), snap);
     }
+
     Preservation preservation;
     double spectralAmount {};
     plugkit::Smoother mix, bypass, transition;
@@ -434,8 +445,12 @@ struct Engine::Stream
         {
             meter->spectrum.push ({ piece.channels, channels, piece.numSamples });
             for (int c = 0; c < channels; ++c)
+            {
+                auto peak = meter->peaks[c];
                 for (int i = 0; i < piece.numSamples; ++i)
-                    meter->peaks[c] = std::max (meter->peaks[c], std::abs (piece.channels[c][i]));
+                    peak = std::max (peak, std::abs (piece.channels[c][i]));
+                meter->peaks[c] = peak;
+            }
         }
         // At full wet in Live mode the input is needed only here, before
         // processing. Auto Gain must keep measuring even while switched off.
@@ -453,6 +468,7 @@ struct Engine::Stream
             incoming->process (other);
             plugkit::crossfade (transition, piece, { other.channels, channels, piece.numSamples });
         }
+        int leading = 0;
         if (latency)
         {
             if (capture.state == NoiseProfileLearner::State::capturing)
@@ -464,29 +480,30 @@ struct Engine::Stream
             // any pre-echo of the first new frame before it can key the Gate.
             if (clock < static_cast<Id> (latency))
             {
-                const int leading = std::min (piece.numSamples, latency - static_cast<int> (clock));
+                leading = std::min (piece.numSamples, latency - static_cast<int> (clock));
                 for (int c = 0; c < channels; ++c)
                     std::fill_n (piece.channels[c], leading, 0.0f);
             }
         }
+        const bool expanding = ! gate.isOff();
+        const double inverseChannels = 1.0 / channels;
         double release[plugkit::runSamples] {};
         if (latency)
-            for (int i = 0; i < piece.numSamples; ++i)
+            for (int i = leading; i < piece.numSamples; ++i)
             {
-                if (clock + static_cast<Id> (i) < static_cast<Id> (latency))
-                    continue;
                 double power = 0;
                 bool changed = false;
                 for (int c = 0; c < channels; ++c)
                 {
                     const double x = next.data[c][i];
                     power += x * x;
-                    changed |= std::abs (piece.channels[c][i] - x) > 1e-10;
+                    if (expanding)
+                        changed |= std::abs (piece.channels[c][i] - x) > 1e-10;
                 }
                 // Use the actual P5 correction. Denoise can be enabled
                 // without a compatible profile, in which case Expand must
                 // behave exactly as it would on the aligned post-Hum signal.
-                const auto protection = preservation.next (power / channels, changed && ! gate.isOff() ? spectralAmount : 0.);
+                const auto protection = preservation.next (power * inverseChannels, changed ? spectralAmount : 0.);
                 release[i] = protection.release;
                 if (protection.onset <= 0)
                     continue;
@@ -498,7 +515,7 @@ struct Engine::Stream
                         sample = static_cast<float> (sample + protection.onset * difference);
                 }
             }
-        if (! gate.isOff())
+        if (expanding)
             gate.process (piece, nullptr);
         if (latency)
             for (int c = 0; c < channels; ++c)
@@ -810,7 +827,11 @@ void Engine::process (float* const* channels, int count, int samples, InputMonit
         if (phase == 0)
         {
             s.startRun (current.hum);
-            s.applyTrims (current, false);
+            // Edits set both trims immediately. Between edits only a new Auto Gain
+            // measurement can change a target. The stages still glide every sample.
+            const double correction = s.correctionFor (current);
+            if (correction != s.correction)
+                s.setOutput (current, correction, false);
         }
         int n = std::min (samples - offset, plugkit::runSamples - phase);
         if (s.start && *s.start - s.clock < static_cast<Id> (n))

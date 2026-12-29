@@ -304,3 +304,31 @@ TEST_CASE ("Switching bypass on at full wet recalls the untrimmed pre-switch inp
         CHECK (std::is_sorted (after.begin(), after.end()));
     }
 }
+
+TEST_CASE ("Auto Gain follows changing measurements without edits and returns after Listen Removed")
+{
+    noise1::Engine engine;
+    noise1::Settings s;
+    s.quality = noise1::Quality::monitor;
+    s.hum.mode = noise1::HumMode::fixed;
+    s.autoGain = true;
+    engine.setSettings (s);
+    engine.prepare (48000, 127, 1);
+
+    // A stationary 60 Hz tone at the first notch builds a correction over several
+    // measurement steps. No parameter edits should be needed to apply it.
+    std::vector<float> tone (24000);
+    for (std::size_t i = 0; i < tone.size(); ++i)
+        tone[i] = static_cast<float> (std::sin (2.0 * std::numbers::pi * 60.0 * static_cast<double> (i) / 48000.0));
+    render (engine, tone);
+    const auto correction = engine.autoGainDb();
+    CHECK (correction > 0.0);
+
+    std::vector<float> silence (19);
+    engine.setListenRemoved (true);
+    render (engine, silence);
+    CHECK (engine.autoGainDb() == 0.0);
+    engine.setListenRemoved (false);
+    render (engine, silence);
+    CHECK (engine.autoGainDb() > 0.0);
+}
