@@ -79,5 +79,7 @@ The first build fetches JUCE and plugkit into `.deps/`. From then on the git hoo
 
 ## Before the first release
 
+N8 remains no-go. The [current signal and processor evidence](docs/validation.md#current-signal-and-processor-evidence-2026-12-29-56) records the configured-pin and merged-dependency override checks separately, including report-only tradeoffs and outstanding gates. The product pin is unchanged; these checks are not real-host, listening or timing qualification.
+
 - Check the plugin and manufacturer codes, the bundle ID and the Preset extension: hosts and saved sessions keep them, so they are permanent once released.
 - Run the real-material and host validation plan.
