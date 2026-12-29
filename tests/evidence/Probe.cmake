@@ -12,8 +12,8 @@ endfunction()
 
 instrument(SpectralDenoiseStage "spectrum_[static_cast<std::size_t> (bin)] = { mag.real() * scale"
     "scale = timeline::bin(scale); spectrum_[static_cast<std::size_t> (bin)] = { mag.real() * scale")
-instrument(Gate "const double reductionDb = step (noSidechain, plugkit::gainToDecibels (louder));"
-    "const double reductionDb = timeline::gate(step (noSidechain, plugkit::gainToDecibels (louder)));")
+instrument(Gate "const double reductionDb = step (noSidechain, louder);"
+    "const double reductionDb = timeline::gate(step (noSidechain, louder));")
 foreach(header AdaptiveDeHumStage GatedDeHumStage)
     instrument(${header} "depthSmoothers_[slot].skip (runSamples);
         recomputeSlots ();" "depthSmoothers_[slot].skip (runSamples);
