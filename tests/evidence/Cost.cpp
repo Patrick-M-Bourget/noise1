@@ -8,6 +8,7 @@
 
 #if JUCE_MAC
 #include <malloc/malloc.h>
+#include <time.h>
 #endif
 
 namespace
@@ -83,6 +84,13 @@ void measure (Quality quality, int rate, int block, bool open, bool aggregate)
         juce::MidiBuffer midi;
         std::vector<double> times;
         times.reserve (size_t (n));
+       #if JUCE_MAC
+        // The extra clock reads enclose the original elapsed-time interval.
+        // A deadline miss always counts, even when thread CPU is below budget.
+        std::vector<double> cpu;
+        cpu.reserve (size_t (n));
+        int elapsedOnly = 0, hopMisses = 0;
+       #endif
         const auto start = Clock::now();
         long long base = 0;
         double burst = 0;
@@ -101,10 +109,25 @@ void measure (Quality quality, int rate, int block, bool open, bool aggregate)
                     for (int c = 0; c < channels; ++c)
                         b.setSample (c, j, x);
             }
+           #if JUCE_MAC
+            const auto cpuStart = aggregate ? clock_gettime_nsec_np (CLOCK_THREAD_CPUTIME_ID) : 0;
+           #endif
             const auto before = Clock::now();
             for (int k = 0; k < count; ++k)
                 processors[size_t (k)]->processBlock (buffers[size_t (k)], midi);
             const auto us = std::chrono::duration<double, std::micro> (Clock::now() - before).count();
+           #if JUCE_MAC
+            if (aggregate && i >= 0)
+            {
+                const auto used = double (clock_gettime_nsec_np (CLOCK_THREAD_CPUTIME_ID) - cpuStart) / 1000.;
+                cpu.push_back (used);
+                if (us > deadline)
+                {
+                    if (used <= deadline) ++elapsedOnly;
+                    if (hop && ((i + warm + 1) * block) % hop == 0) ++hopMisses;
+                }
+            }
+           #endif
             progress = i;
             if (i < 0) continue;
             times.push_back (us);
@@ -123,6 +146,17 @@ void measure (Quality quality, int rate, int block, bool open, bool aggregate)
                 std::printf ("COST,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%lld,%lld\n",
                              rate, block, channels, int (quality), count, int (open), (i + 1) / n, hop * 2, n,
                              d.median, d.p95, d.p99, d.maximum, burst, d.misses, gaps, prepared, growth);
+               #if JUCE_MAC
+                if (aggregate)
+                {
+                    auto thread = distribution (cpu, deadline);
+                    std::printf ("THREAD,%d,%d,%d,%.3f,%.3f,%d,%d,%d\n", int (quality), int (open), (i + 1) / n,
+                                 thread.p99, thread.maximum, thread.misses, elapsedOnly, hopMisses);
+                    if (thread.maximum <= 0 || elapsedOnly > d.misses || hopMisses > d.misses) valid = false;
+                    cpu.clear();
+                    elapsedOnly = hopMisses = 0;
+                }
+               #endif
                 std::fflush (stdout);
                 times.clear();
                 burst = 0;

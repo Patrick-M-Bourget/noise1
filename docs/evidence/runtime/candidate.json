@@ -1,0 +1,16 @@
+{
+  "commit": "fcfa7a77fd69ccca926ebccc33217c9ed3b18d30",
+  "compiler": "c++ AppleClang 21.0.0.21000503",
+  "config": "34d011b368219c9124313c057879528a8da6a6e2574d7cde41d91ad04c05104a",
+  "cpu": "Apple M6",
+  "flags": {
+    "CMAKE_BUILD_TYPE": "Release",
+    "CMAKE_CXX_FLAGS": "",
+    "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+    "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64"
+  },
+  "format": "Engine stereo float32",
+  "numpy": "2.5.5",
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "pin": "03d16744c689d22a3076431391f308ea2518b428"
+}
